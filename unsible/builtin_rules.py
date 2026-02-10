@@ -67,6 +67,6 @@ HYGIENE = Rule(
 
 UNKNOWN_HANDLER = Rule(
     id="unknown-handler",
-    severity=Severity.WARNING,
+    severity=Severity.ERROR,
     description="Notified handler name does not match any defined handler or listen topic",
 )
