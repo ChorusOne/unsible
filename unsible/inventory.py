@@ -319,14 +319,30 @@ def load_inventory_with_limit(path: str, limit: str | None = None) -> Inventory:
     groups_to_load = set(inventory.groups.keys())
 
     if limit:
-        limit_items = {item.strip() for item in limit.split(",")}
+        limit_items = [item.strip() for item in limit.split(",")]
 
-        limited_hosts = set()
+        includes: list[str] = []
+        excludes: list[str] = []
         for item in limit_items:
-            if item in inventory.hosts:
+            if item.startswith("!"):
+                excludes.append(item[1:])
+            else:
+                includes.append(item)
+
+        limited_hosts: set[str] = set()
+        for item in includes:
+            if item == "all":
+                limited_hosts.update(inventory.hosts)
+            elif item in inventory.hosts:
                 limited_hosts.add(item)
             elif item in inventory.groups:
                 limited_hosts.update(inventory.groups[item])
+
+        for item in excludes:
+            if item in inventory.hosts:
+                limited_hosts.discard(item)
+            elif item in inventory.groups:
+                limited_hosts -= set(inventory.groups[item])
 
         hosts_to_load &= limited_hosts
 

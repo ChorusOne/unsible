@@ -575,6 +575,40 @@ def test_match_host_pattern_with_negation(pattern, expected_hosts):
     assert result == expected_hosts
 
 
+@pytest.fixture
+def inv_dir_with_groups(tmp_path):
+    (tmp_path / "hosts.ini").write_text("""
+[webservers]
+web1
+web2
+
+[databases]
+db1
+
+[misc]
+bastion
+localhost
+""")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "limit,expected_hosts",
+    [
+        ("all,!bastion,!localhost", {"web1", "web2", "db1"}),
+        ("all,!misc", {"web1", "web2", "db1"}),
+        ("all", {"web1", "web2", "db1", "bastion", "localhost"}),
+        ("webservers", {"web1", "web2"}),
+        ("webservers,!web1", {"web2"}),
+        ("web1", {"web1"}),
+        ("all,!webservers,!databases", {"bastion", "localhost"}),
+    ],
+)
+def test_limit_with_negation(inv_dir_with_groups, limit, expected_hosts):
+    result = load_inventory_with_limit(str(inv_dir_with_groups), limit=limit)
+    assert result.hosts == expected_hosts
+
+
 def test_match_host_pattern_with_list():
     inv = Inventory()
     inv.hosts = {"localhost", "web1", "web2", "db1"}
