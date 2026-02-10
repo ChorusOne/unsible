@@ -57,27 +57,61 @@ from unsible.task_types import (
 from unsible.yaml import MarkedStr, load_yaml_file
 
 
+def _is_identifier_char(c: str) -> bool:
+    return c.isalnum() or c == "_"
+
+
 def _find_var_labels(
-    lines: tuple[str, ...] | list[str], line_offset: int, undefined_vars: frozenset[str]
+    lines: tuple[str, ...] | list[str],
+    line_offset: int,
+    undefined_vars: frozenset[str],
+    restrict_to_lines: frozenset[int] | None = None,
 ) -> tuple[Label, ...]:
     labels: list[Label] = []
     for var in sorted(undefined_vars):
         for i, line in enumerate(lines):
+            abs_line = line_offset + i
+            if restrict_to_lines is not None and abs_line not in restrict_to_lines:
+                continue
             col = 0
             while True:
                 pos = line.find(var, col)
                 if pos == -1:
                     break
+                end = pos + len(var)
+                if (pos > 0 and _is_identifier_char(line[pos - 1])) or (
+                    end < len(line) and _is_identifier_char(line[end])
+                ):
+                    col = end
+                    continue
                 labels.append(
                     Label(
-                        line=line_offset + i,
+                        line=abs_line,
                         col=pos,
-                        end_col=pos + len(var),
+                        end_col=end,
                         text="undefined variable",
                     )
                 )
-                col = pos + len(var)
+                col = end
     return tuple(labels)
+
+
+def _when_clause_lines(
+    analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+) -> frozenset[int] | None:
+    if isinstance(analyzed_when, AnalyzedCondition):
+        start = analyzed_when.raw.mark.line
+        num_lines = analyzed_when.raw.count("\n") + 1
+        return frozenset(range(start, start + num_lines))
+    if isinstance(analyzed_when, list):
+        lines: set[int] = set()
+        for cond in analyzed_when:
+            if isinstance(cond, AnalyzedCondition):
+                start = cond.raw.mark.line
+                num_lines = cond.raw.count("\n") + 1
+                lines.update(range(start, start + num_lines))
+        return frozenset(lines)
+    return None
 
 
 @dataclass
@@ -891,12 +925,17 @@ class PlanBuilder:
 
         return Ok(parsed_tasks)
 
-    def _build_inline_error(self, error: RawDiagnostic, task_def: TaskDef | HandlerTaskDef) -> PlanError:
+    def _build_inline_error(
+        self,
+        error: RawDiagnostic,
+        task_def: TaskDef | HandlerTaskDef,
+        restrict_to_lines: frozenset[int] | None = None,
+    ) -> PlanError:
         if not error.undefined_vars:
             return PlanError.from_task_def(error.message, task_def)
 
         source_lines = task_def._raw_dict.source_lines
-        labels = _find_var_labels(source_lines, task_def._raw_dict.mark.line, error.undefined_vars)
+        labels = _find_var_labels(source_lines, task_def._raw_dict.mark.line, error.undefined_vars, restrict_to_lines)
         if not labels:
             return PlanError.from_task_def(error.message, task_def)
 
@@ -937,7 +976,8 @@ class PlanBuilder:
             self.warn(warning.message, warning.rule, task_def)
 
         if error:
-            return Err(self._build_inline_error(error, task_def))
+            when_lines = _when_clause_lines(analyzed_when)
+            return Err(self._build_inline_error(error, task_def, when_lines))
 
         return Ok(eval_result)
 
