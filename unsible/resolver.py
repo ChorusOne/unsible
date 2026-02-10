@@ -5,6 +5,7 @@ from pathlib import Path
 from unsible import builtin_rules
 from unsible.errors import Diagnostic, Note
 from unsible.lints import LintFn
+from unsible.partial_evaluation import AnalyzedValue
 from unsible.play import find_role_base
 from unsible.task_def import (
     BlockTaskDef,
@@ -96,8 +97,6 @@ def _resolve_template(
                 task_def,
             )
         ]
-
-    from unsible.partial_evaluation import AnalyzedValue
 
     content = resolved.read_text()
     template_content = AnalyzedValue.from_string(content, is_expression=False)

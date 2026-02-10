@@ -3,6 +3,7 @@ import argparse
 import sys
 import traceback
 from pathlib import Path
+from typing import Generator
 
 from yaml import YAMLError
 
@@ -12,6 +13,7 @@ from unsible.errors import Err, YamlParseError, format_basic, format_github
 from unsible.fancy import format_fancy
 from unsible.inventory import load_inventory_with_limit
 from unsible.lints import get_active_lints
+from unsible.rule import Severity
 from unsible.task_def import BlockTaskDef, IncludeRoleDef, IncludeTasksDef, TaskDef
 from unsible.validation_runner import (
     ParsedPlay,
@@ -57,11 +59,7 @@ def load_user_config(args):
     return config
 
 
-def parse_and_lint_playbooks(playbook_paths, lints, config, formatter) -> tuple[list[ParsedPlay], set]:
-    from unsible.errors import YamlParseError
-
-    plays = []
-    warns = set()
+def parse_and_lint_playbooks(playbook_paths, lints) -> Generator[ParsedPlay, None, None]:
     for pb in playbook_paths:
         try:
             _plays = parse_playbook_plays(pb, lints)
@@ -70,14 +68,7 @@ def parse_and_lint_playbooks(playbook_paths, lints, config, formatter) -> tuple[
             sys.exit(1)
 
         for play in _plays:
-            plays.append(play)
-            # print_task_tree(play.parsed_tasks)
-            for w in play.lint_warnings:
-                if w not in warns and config.should_show(w):
-                    warns.add(w)
-                    print(formatter(w, w.rule.id))
-
-    return plays, warns
+            yield play
 
 
 def _select_formatter(fmt: str):
@@ -92,10 +83,20 @@ def cmd_lint(args) -> None:
     config = load_user_config(args)
     lints = get_active_lints(config.disabled_lints)
     formatter = _select_formatter(args.format)
-    try:
-        parse_and_lint_playbooks(args.playbook, lints, config, formatter)
-    except YamlParseError as e:
-        print(e)
+    seen = set()
+    errors = 0
+    warns = 0
+    for play in parse_and_lint_playbooks(args.playbook, lints):
+        for w in play.lint_warnings:
+            if w not in seen and config.should_show(w):
+                seen.add(w)
+                print(formatter(w, w.rule.id))
+                if w.severity is Severity.ERROR:
+                    errors += 1
+                else:
+                    warns += 1
+
+    if errors > 0 or (args.strict and warns):
         sys.exit(1)
 
 
@@ -105,7 +106,20 @@ def cmd_eval(args) -> None:
     formatter = _select_formatter(args.format)
     quiet = args.quiet
 
-    plays, warns = parse_and_lint_playbooks(args.playbook, lints, config, formatter)
+    plays = list(parse_and_lint_playbooks(args.playbook, lints))
+    seen_diagnostics = set()
+    success_count = 0
+    failure_count = 0
+    warning_count = 0
+    for play in plays:
+        for w in play.lint_warnings:
+            if w not in seen_diagnostics and config.should_show(w):
+                seen_diagnostics.add(w)
+                print(formatter(w, w.rule.id))
+                if w.severity is Severity.ERROR:
+                    failure_count += 1
+                else:
+                    warning_count += 1
 
     extra_vars = {}
     if args.extra_vars:
@@ -133,8 +147,6 @@ def cmd_eval(args) -> None:
         print(f"Error: Limit '{args.limit}' matched no hosts", file=sys.stderr)
         sys.exit(1)
 
-    success_count = 0
-    failure_count = 0
     dead: set[str] = set()
 
     for play in plays:
@@ -179,12 +191,13 @@ def cmd_eval(args) -> None:
                     for task in result.value.tasks:
                         success_count += 1
                     for w in result.value.warnings:
-                        if w in warns:
+                        if w in seen_diagnostics:
                             continue
                         if not config.should_show(w):
                             continue
-                        warns.add(w)
+                        seen_diagnostics.add(w)
                         if w.rule is not builtin_rules.NOT_IMPLEMENTED:
+                            warning_count += 1
                             print(formatter(w, validation.host))
 
     if not quiet:
@@ -192,7 +205,7 @@ def cmd_eval(args) -> None:
         print(f"Summary: {success_count} succeeded, {failure_count} failed")
         print("=" * 60)
 
-    if failure_count > 0:
+    if failure_count > 0 or (args.strict and warning_count > 0):
         sys.exit(1)
 
 
@@ -216,6 +229,7 @@ def main() -> None:
     lint_parser.add_argument(
         "-c", "--config", metavar="FILE", type=existing_file, help="Path to Unsible configuration file"
     )
+    lint_parser.add_argument("--strict", action="store_true", default=False, help="Treat warnings as errors")
 
     eval_parser = subparsers.add_parser("eval", help="Evaluate templates against inventory hosts")
     eval_parser.add_argument("playbook", nargs="+", type=existing_file, help="Playbook YAML files to evaluate")
@@ -246,6 +260,7 @@ def main() -> None:
         default=False,
         help="Require all template variables to be defined, even in untaken branches",
     )
+    eval_parser.add_argument("--strict", action="store_true", default=False, help="Treat warnings as errors")
 
     args = parser.parse_args()
 
