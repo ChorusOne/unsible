@@ -1,0 +1,195 @@
+from dataclasses import dataclass, field
+from typing import Any, cast
+
+from unsible.modules import (
+    DebugArgs,
+    get_module_info,
+)
+from unsible.partial_evaluation import JINJA_ENV
+from unsible.task_def import extract_module
+from unsible.yaml import MarkedDict, MarkedStr
+
+
+@dataclass
+class BlockTask:
+    module: str
+    args: "TaskArgs"
+    when: bool | str | list[Any] = True
+    register: str | None = None
+    loop: list[Any] | str | None = None
+    loop_var: str = "item"
+    check_mode: bool | None = None
+    name: str | None = None
+    role: str | None = None
+
+
+@dataclass
+class BlockArgs:
+    tasks: list[BlockTask]
+
+
+@dataclass
+class IncludeTasksArgs:
+    file: str
+    tasks: list[BlockTask]
+
+
+@dataclass
+class IncludeRoleArgs:
+    name: str
+    tasks_from: str | None = None
+    tasks: list[BlockTask] | None = None
+
+
+@dataclass
+class ResolvedTask:
+    module: str
+    args: Any
+    when: bool | str | list[Any]
+    register: str | None
+    loop: list[Any] | str | None = None
+    loop_var: str = "item"
+    check_mode: bool | None = None
+    name: str | None = None
+    role: str | None = None
+    notify: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ResolvedHandler:
+    name: str
+    listen: str | None
+    module: str
+    args: Any
+    role: str | None = None
+    source_file: str = ""
+
+
+TaskArgs = Any
+
+
+def _split_args_respecting_jinja(args_str: str) -> list[str]:
+    tokens = list(JINJA_ENV.lex(args_str))
+
+    parts = []
+    current = []
+    in_jinja = False
+    in_quote = None
+
+    for lineno, token_type, value in tokens:
+        if token_type in ("variable_begin", "block_begin"):
+            in_jinja = True
+            current.append(value)
+        elif token_type in ("variable_end", "block_end"):
+            current.append(value)
+            in_jinja = False
+        elif in_jinja:
+            current.append(value)
+        elif token_type == "data":
+            for ch in value:
+                if in_quote:
+                    current.append(ch)
+                    if ch == in_quote:
+                        in_quote = None
+                elif ch in ('"', "'"):
+                    current.append(ch)
+                    in_quote = ch
+                elif ch.isspace():
+                    if current:
+                        parts.append("".join(current))
+                        current = []
+                else:
+                    current.append(ch)
+
+    if current:
+        parts.append("".join(current))
+
+    return parts
+
+
+def parse_module_string_args(module: str, args_str: MarkedStr) -> MarkedDict:
+    mark = args_str.mark
+    ms = lambda s: MarkedStr(s, mark)
+    md = lambda d: MarkedDict(d, mark)
+
+    if module in ("include_tasks", "import_tasks"):
+        return md({ms("file"): args_str})
+    if module in ("include_vars", "service_facts", "setup"):
+        return md({})
+    if module == "meta":
+        return md({ms("msg"): args_str})
+
+    info = get_module_info(module)
+    if info and info.string_args:
+        return md(
+            {ms(k): MarkedStr(v, mark) if isinstance(v, str) else v for k, v in info.string_args(args_str).items()}
+        )
+
+    parts = _split_args_respecting_jinja(args_str)
+    result: MarkedDict = md({})
+    for part in parts:
+        if "=" in part:
+            key, value = part.split("=", 1)
+            if value and len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
+                value = value[1:-1]
+            result[ms(key)] = ms(value)
+        else:
+            raise ValueError(f"Invalid key=value pair: {part}, for module {module} with args {args_str}")
+    return result
+
+
+def parse_args(module: str, args: dict[str, Any] | str | list | None) -> TaskArgs:
+    assert args is not None
+
+    if isinstance(args, MarkedStr):
+        args = parse_module_string_args(module, args)
+
+    if isinstance(args, list):
+        match module:
+            case "block":
+                parsed_tasks = []
+                for task_def in args:
+                    modules = extract_module(task_def)
+                    if len(modules) != 1:
+                        raise ValueError(f"Expected exactly one module in block task, got {len(modules)}")
+                    task_module, module_key = modules[0]
+                    task_args_raw = task_def.get(module_key, {})
+                    task_args = parse_args(task_module, task_args_raw)
+                    block_task = BlockTask(
+                        module=task_module,
+                        args=task_args,
+                        when=task_def.get("when", True),
+                        register=task_def.get("register"),
+                        loop=task_def.get("loop"),
+                        loop_var=task_def.get("loop_var", "item"),
+                    )
+                    parsed_tasks.append(block_task)
+                return BlockArgs(tasks=parsed_tasks)
+            case _:
+                raise ValueError(f"Cannot handle list args for module {module}")
+
+    assert isinstance(args, dict), f"args must be dict at this point, got {type(args)} {module}"
+
+    match module:
+        case "block":
+            return BlockArgs(**args)
+        case "include_tasks" | "import_tasks":
+            if "tasks" not in args:
+                args = {**args, "tasks": []}
+            return IncludeTasksArgs(**args)
+        case "include_role":
+            return IncludeRoleArgs(
+                name=args["name"],
+                tasks_from=args.get("tasks_from"),
+                tasks=args.get("tasks"),
+            )
+
+    info = get_module_info(module)
+    if not info:
+        return DebugArgs.from_dict({})
+
+    cls = info.args_type
+    if hasattr(cls, "from_dict"):
+        from_dict = cast(Any, cls.from_dict)
+        return from_dict(args)
+    return cls(**args)

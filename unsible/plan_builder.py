@@ -1,0 +1,1049 @@
+from contextlib import nullcontext
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from yaml import YAMLError
+
+from unsible.errors import (
+    Diagnostic,
+    Err,
+    Label,
+    Note,
+    Ok,
+    PlanError,
+    Result,
+    TaskLocation,
+)
+from unsible.lints import LintFn
+from unsible.partial_evaluation import (
+    AnalyzedCondition,
+    AnalyzedModuleArgs,
+    AnalyzedStructure,
+    AnalyzedValue,
+    EvalResult,
+    PartialEvaluator,
+    RawDiagnostic,
+    RuntimeDependent,
+    Static,
+    StaticLoop,
+    TemplateInput,
+    TemplateListLoop,
+    is_static_value,
+)
+from unsible.plan_context import PlanContext
+from unsible.resolver import load_and_resolve_include, resolve_tasks_path
+from unsible.rule import Rule
+from unsible.task_def import (
+    BlockTaskDef,
+    DynamicIncludeTasksDef,
+    HandlerTaskDef,
+    IncludeRoleDef,
+    IncludeTasksDef,
+    IncludeVarsDef,
+    ModuleTaskDef,
+    StaticTemplateSource,
+    TaskDef,
+    TemplateTaskDef,
+)
+from unsible.task_types import (
+    BlockArgs,
+    BlockTask,
+    IncludeTasksArgs,
+    ResolvedHandler,
+    ResolvedTask,
+    parse_args,
+)
+from unsible.yaml import MarkedStr, load_yaml_file
+
+
+def _find_var_labels(
+    lines: tuple[str, ...] | list[str], line_offset: int, undefined_vars: frozenset[str]
+) -> tuple[Label, ...]:
+    labels: list[Label] = []
+    for var in sorted(undefined_vars):
+        for i, line in enumerate(lines):
+            col = 0
+            while True:
+                pos = line.find(var, col)
+                if pos == -1:
+                    break
+                labels.append(
+                    Label(
+                        line=line_offset + i,
+                        col=pos,
+                        end_col=pos + len(var),
+                        text="undefined variable",
+                    )
+                )
+                col = pos + len(var)
+    return tuple(labels)
+
+
+@dataclass
+class ExecutionPlan:
+    tasks: list[ResolvedTask]
+    handlers: list[ResolvedHandler]
+    warnings: list["Diagnostic"]
+
+
+class HandlerRegistry:
+    def __init__(self):
+        self.handlers: dict[str, HandlerTaskDef] = {}
+        self.listen_topics: dict[str, list[HandlerTaskDef]] = {}
+
+    def register(self, handler_def: HandlerTaskDef):
+        self.handlers[handler_def.name] = handler_def
+
+        if handler_def.listen:
+            if handler_def.listen not in self.listen_topics:
+                self.listen_topics[handler_def.listen] = []
+            self.listen_topics[handler_def.listen].append(handler_def)
+
+    def find_handlers(self, notify_name: str) -> list[HandlerTaskDef]:
+        if notify_name in self.handlers:
+            return [self.handlers[notify_name]]
+        if notify_name in self.listen_topics:
+            return self.listen_topics[notify_name]
+        return []
+
+    def validate_notify(self, notify_list: list[str]) -> list[str]:
+        return [name for name in notify_list if not self.find_handlers(name)]
+
+    def all_handlers(self) -> list[HandlerTaskDef]:
+        return list(self.handlers.values())
+
+
+class PlanBuilder:
+    def __init__(
+        self,
+        host: str,
+        host_vars: dict,
+        group_vars: dict,
+        playbook_dir: str,
+        groups: dict[str, list[str]],
+        check_mode: bool,
+        extra_vars: dict,
+        safe_lookup_plugins: frozenset[str],
+        lints: list[LintFn],
+        inventory_dir: str,
+        evaluate_branches: bool = True,
+        play_handlers: list[HandlerTaskDef] | None = None,
+    ):
+        self._lints = lints
+        self.play_handlers = play_handlers or []
+        self.warnings: list[Diagnostic] = []
+
+        def warn_callback(message: str, rule: Rule, task_def: TaskDef):
+            warning = Diagnostic.from_task_def(message, rule, task_def)
+            self.warnings.append(warning)
+
+        self.handler_registry = HandlerRegistry()
+
+        self.ctx = PlanContext(
+            host,
+            host_vars,
+            group_vars,
+            playbook_dir,
+            groups,
+            check_mode,
+            warn=warn_callback,
+            extra_vars=extra_vars,
+            safe_lookup_plugins=safe_lookup_plugins,
+            inventory_dir=inventory_dir,
+        )
+        self.evaluator = PartialEvaluator(self.ctx.jinja_env, evaluate_branches, self.ctx.safe_lookup_names)
+
+        for handler_def in self.play_handlers:
+            self.handler_registry.register(handler_def)
+
+    @property
+    def host(self):
+        return self.ctx.host
+
+    @property
+    def playbook_dir(self):
+        return self.ctx.playbook_dir
+
+    @property
+    def jinja_env(self):
+        return self.ctx.jinja_env
+
+    @property
+    def check_mode(self):
+        return self.ctx.check_mode
+
+    def warn(self, message: str, rule: Rule, task_def: TaskDef | HandlerTaskDef):
+        warning = Diagnostic.from_task_def(message, rule, task_def)
+        self.warnings.append(warning)
+
+    def _resolve_notify(self, task_def: TaskDef) -> Result[list[str]]:
+        resolved: list[str] = []
+        for analyzed in task_def.notify:
+            eval_result = self._evaluate_template(analyzed, task_def)
+            if isinstance(eval_result, Err):
+                return eval_result
+            match eval_result.value:
+                case Static(value=val):
+                    resolved.append(str(val))
+                case RuntimeDependent():
+                    resolved.append(analyzed.raw)
+        return Ok(resolved)
+
+    def build(self, task_defs: list[TaskDef]) -> Result[ExecutionPlan]:
+        resolved_tasks: list[ResolvedTask] = []
+        resolved_handlers: list[ResolvedHandler] = []
+
+        for task_def in task_defs:
+            result = self.process_task_def(task_def)
+
+            if isinstance(result, Err):
+                return result
+
+            for resolved_task in result.value:
+                resolved_tasks.append(resolved_task)
+
+        for handler_def in self.handler_registry.all_handlers():
+            handler_result = self._process_handler(handler_def)
+            if isinstance(handler_result, Err):
+                return handler_result
+            resolved_handlers.append(handler_result.value)
+
+        return Ok(ExecutionPlan(tasks=resolved_tasks, handlers=resolved_handlers, warnings=self.warnings))
+
+    def process_task_def(self, task_def: TaskDef) -> Result[list[ResolvedTask]]:
+        self.ctx.current_task_def = task_def
+
+        has_loop = task_def.loop is not None
+
+        first_found_vars: dict[str, Any] = {}
+        if task_def.first_found:
+            with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
+                ff_result = self._resolve_first_found(task_def)
+            if isinstance(ff_result, Err):
+                return ff_result
+            first_found_vars = {task_def.loop_var: ff_result.value}
+
+        evaluated_vars = {}
+        if not has_loop:
+            with self.ctx.scoped(vars=first_found_vars) if first_found_vars else nullcontext():
+                vars_result = self._evaluate_vars_dict(task_def.vars, task_def)
+            if isinstance(vars_result, Err):
+                return vars_result
+            evaluated_vars = {**first_found_vars, **vars_result.value}
+
+        with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file, vars=evaluated_vars):
+            analyzed_when = task_def.when
+
+            if has_loop:
+                when_vars = self._get_when_vars(analyzed_when)
+
+                if task_def.loop_var not in when_vars:
+                    cond_result = self._evaluate_condition(analyzed_when, task_def)
+                    if (
+                        isinstance(cond_result, Ok)
+                        and isinstance(cond_result.value, Static)
+                        and cond_result.value.value is False
+                    ):
+                        return Ok([])
+
+                return self._process_with_loop(task_def, analyzed_when)
+
+            result = self._evaluate_condition_and_execute(task_def, analyzed_when)
+            if result is None:
+                if task_def.register:
+                    skipped_result = {"skipped": True, "changed": False}
+                    self.ctx.register_static_var_global(task_def.register, skipped_result)
+                return Ok([])
+            return result
+
+    def _evaluate_vars_dict(self, task_vars_dict: dict, task_def: TaskDef) -> Result[dict[str, Any]]:
+        if not task_vars_dict:
+            return Ok({})
+
+        evaluated: dict[str, Any] = {}
+        for var_name, var_value in task_vars_dict.items():
+            with self.ctx.scoped(vars=evaluated):
+                var_result = self._evaluate_template(var_value, task_def)
+            if isinstance(var_result, Err):
+                return var_result
+            match var_result.value:
+                case Static(value=val):
+                    evaluated[var_name] = val
+                case RuntimeDependent():
+                    if isinstance(var_value, (AnalyzedValue, AnalyzedStructure)):
+                        evaluated[var_name] = var_value.raw
+                    else:
+                        evaluated[var_name] = var_value
+        return Ok(evaluated)
+
+    def _resolve_first_found(self, task_def: TaskDef) -> Result[str]:
+        assert task_def.first_found is not None
+        tried: list[str] = []
+        for candidate in task_def.first_found:
+            eval_result = self._evaluate_template(candidate, task_def)
+            if isinstance(eval_result, Err):
+                return eval_result
+
+            match eval_result.value:
+                case RuntimeDependent():
+                    from unsible import builtin_rules
+
+                    self.warn(
+                        f"with_first_found candidate is runtime-dependent: {candidate.raw}",
+                        builtin_rules.NOT_IMPLEMENTED,
+                        task_def,
+                    )
+                    tried.append(f"{candidate.raw} (runtime)")
+                    continue
+                case Static(value=resolved_path):
+                    pass
+
+            tried.append(resolved_path)
+            path = self.ctx.resolve_vars_path(resolved_path)
+            if path is not None:
+                return Ok(resolved_path)
+
+        return Err(
+            PlanError.from_task_def(
+                f"with_first_found: none of the candidates were found: {tried}",
+                task_def,
+            )
+        )
+
+    def _evaluate_condition_and_execute(
+        self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
+    ) -> Result[list[ResolvedTask]] | None:
+        cond_result = self._evaluate_condition(analyzed_when, task_def)
+        if isinstance(cond_result, Err):
+            return cond_result
+
+        resolved_when: bool | str | list[Any]
+        match cond_result.value:
+            case Static(value=False):
+                return None
+            case Static(value=True):
+                resolved_when = True
+            case RuntimeDependent():
+                resolved_when = self._raw_when(task_def.when)
+            case _default:
+                assert False
+
+        return self._process_single(task_def, resolved_when)
+
+    def _raw_when(self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]") -> bool | str | list[str]:
+        if isinstance(analyzed_when, bool):
+            return analyzed_when
+        if isinstance(analyzed_when, AnalyzedCondition):
+            return analyzed_when.raw
+        if isinstance(analyzed_when, list):
+            return [c.raw if isinstance(c, AnalyzedCondition) else c for c in analyzed_when]
+        return analyzed_when
+
+    def _get_when_vars(self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]") -> set[str]:
+        if isinstance(analyzed_when, bool):
+            return set()
+        if isinstance(analyzed_when, AnalyzedCondition):
+            return set(analyzed_when.analysis.all_vars)
+        if isinstance(analyzed_when, list):
+            result: set[str] = set()
+            for c in analyzed_when:
+                if isinstance(c, AnalyzedCondition):
+                    result.update(c.analysis.all_vars)
+            return result
+        return set()
+
+    def _process_with_loop(
+        self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
+    ) -> Result[list[ResolvedTask]]:
+        analyzed_loop = task_def.loop
+        loop_var = task_def.loop_var
+        task_vars_dict = task_def.vars
+
+        stripped_task_def = self._strip_loop_from_task_def(task_def)
+
+        match analyzed_loop:
+            case StaticLoop(items=loop_items):
+                return self._process_static_loop(
+                    task_def, stripped_task_def, loop_items, loop_var, task_vars_dict, analyzed_when
+                )
+            case TemplateListLoop(raw=raw, analyzed_items=analyzed_items):
+                return self._process_template_list_loop(
+                    task_def, stripped_task_def, raw, analyzed_items, loop_var, task_vars_dict, analyzed_when
+                )
+            case _:
+                return Err(PlanError.from_task_def(f"Unexpected loop type: {type(analyzed_loop)}", task_def))
+
+    def _process_static_loop(
+        self,
+        task_def: TaskDef,
+        stripped_task_def: TaskDef,
+        loop_items: list,
+        loop_var: str,
+        task_vars_dict: dict,
+        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+    ) -> Result[list[ResolvedTask]]:
+        if task_def.register and len(loop_items) == 0:
+            self.ctx.register_static_var_global(task_def.register, {"results": [], "changed": False})
+
+        results = []
+        for item in loop_items:
+            with self.ctx.scoped(vars={loop_var: item}):
+                vars_result = self._evaluate_vars_dict(task_vars_dict, task_def)
+                if isinstance(vars_result, Err):
+                    return vars_result
+
+                with self.ctx.scoped(vars=vars_result.value) if vars_result.value else nullcontext():
+                    single_result = self._evaluate_condition_and_execute(stripped_task_def, analyzed_when)
+                    if single_result is None:
+                        continue
+                    if isinstance(single_result, Err):
+                        return single_result
+                    results.extend(single_result.value)
+
+        return Ok(results)
+
+    def _process_template_list_loop(
+        self,
+        task_def: TaskDef,
+        stripped_task_def: TaskDef,
+        raw: list | str,
+        analyzed_items: list,
+        loop_var: str,
+        task_vars_dict: dict,
+        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+    ) -> Result[list[ResolvedTask]]:
+        is_expression = isinstance(raw, str)
+
+        if is_expression:
+            loop_analyzed = analyzed_items[0]
+            assert isinstance(loop_analyzed, AnalyzedValue)
+
+            loop_expr_vars = loop_analyzed.analysis.all_vars
+            task_var_names = set(task_vars_dict.keys())
+            needs_task_vars_for_loop = bool(loop_expr_vars & task_var_names)
+
+            if needs_task_vars_for_loop:
+                task_vars_result = self._evaluate_vars_dict(task_vars_dict, task_def)
+                if isinstance(task_vars_result, Err):
+                    return task_vars_result
+                evaluated_task_vars = task_vars_result.value
+            else:
+                evaluated_task_vars = {}
+
+            with self.ctx.scoped(vars=evaluated_task_vars):
+                loop_result = self._evaluate_template(loop_analyzed, task_def)
+                if isinstance(loop_result, Err):
+                    return loop_result
+
+            match loop_result.value:
+                case Static(value=loop_items) if self._is_static_loop(loop_items):
+                    return self._process_static_loop(
+                        task_def, stripped_task_def, loop_items, loop_var, task_vars_dict, analyzed_when
+                    )
+                case _:
+                    return self._process_runtime_loop(
+                        task_def, stripped_task_def, raw, loop_var, task_vars_dict, analyzed_when
+                    )
+
+        evaluated_items = []
+        has_runtime = False
+
+        for i, analyzed_item in enumerate(analyzed_items):
+            if isinstance(analyzed_item, AnalyzedValue):
+                item_result = self._evaluate_template(analyzed_item, task_def)
+                if isinstance(item_result, Err):
+                    return item_result
+                match item_result.value:
+                    case Static(value=val):
+                        evaluated_items.append(val)
+                    case RuntimeDependent():
+                        has_runtime = True
+                        evaluated_items.append(raw[i])
+            else:
+                evaluated_items.append(analyzed_item)
+
+        if has_runtime:
+            return self._process_runtime_loop(task_def, stripped_task_def, raw, loop_var, task_vars_dict, analyzed_when)
+
+        return self._process_static_loop(
+            task_def, stripped_task_def, evaluated_items, loop_var, task_vars_dict, analyzed_when
+        )
+
+    def _process_runtime_loop(
+        self,
+        task_def: TaskDef,
+        stripped_task_def: TaskDef,
+        raw: list | str,
+        loop_var: str,
+        task_vars_dict: dict,
+        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+    ) -> Result[list[ResolvedTask]]:
+        with self.ctx.scoped(runtime_vars=[loop_var]):
+            vars_result = self._evaluate_vars_dict(task_vars_dict, task_def)
+            if isinstance(vars_result, Err):
+                return vars_result
+
+            with self.ctx.scoped(vars=vars_result.value) if vars_result.value else nullcontext():
+                result = self._evaluate_condition_and_execute(stripped_task_def, analyzed_when)
+                if result is None:
+                    return Ok([])
+                if isinstance(result, Err):
+                    return result
+                for r in result.value:
+                    r.loop = raw
+                    r.loop_var = loop_var
+                return result
+
+    def _strip_loop_from_task_def(self, task_def: TaskDef) -> TaskDef:
+        return replace(task_def, vars={}, loop=None, loop_var="item")
+
+    def _process_single(self, task_def: TaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+        if isinstance(task_def, BlockTaskDef):
+            block_result = self._process_block(task_def, when)
+            if isinstance(block_result, Err):
+                return block_result
+            return Ok([block_result.value])
+        elif isinstance(task_def, IncludeTasksDef):
+            return self._process_include(task_def, when)
+        elif isinstance(task_def, DynamicIncludeTasksDef):
+            return self._process_dynamic_include(task_def, when)
+        elif isinstance(task_def, IncludeRoleDef):
+            return self._process_include_role(task_def, when)
+        elif isinstance(task_def, IncludeVarsDef):
+            return self._process_include_vars(task_def, when)
+        elif isinstance(task_def, TemplateTaskDef):
+            return self._process_template(task_def, when)
+        elif isinstance(task_def, ModuleTaskDef):
+            return self._create_task(task_def, when)
+        else:
+            return Err(PlanError.from_task_def(f"Unknown task type: {type(task_def)}", task_def))
+
+    def _process_block(self, task_def: BlockTaskDef, when: bool | str | list) -> Result[ResolvedTask]:
+        child_result = self._process_child_task_defs(task_def.block_tasks)
+        if isinstance(child_result, Err):
+            return child_result
+        parsed_tasks = child_result.value
+
+        notify_result = self._resolve_notify(task_def)
+        if isinstance(notify_result, Err):
+            return notify_result
+
+        block_args = BlockArgs(tasks=parsed_tasks)
+
+        return Ok(
+            ResolvedTask(
+                module="block",
+                args=block_args,
+                when=when,
+                register=task_def.register,
+                name=task_def.name,
+                role=self.ctx.role,
+                notify=notify_result.value,
+            )
+        )
+
+    def _process_include(self, task_def: IncludeTasksDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+        rel_included_path = task_def.children_source or task_def.source_file
+
+        with self.ctx.scoped(source_file=rel_included_path):
+            child_result = self._process_child_task_defs(task_def.children)
+            if isinstance(child_result, Err):
+                return child_result
+            parsed_tasks = child_result.value
+
+            notify_result = self._resolve_notify(task_def)
+            if isinstance(notify_result, Err):
+                return notify_result
+
+            module_name = "import_tasks" if task_def.is_import else "include_tasks"
+            include_args = IncludeTasksArgs(file=task_def.file, tasks=parsed_tasks)
+
+            include_task = ResolvedTask(
+                module=module_name,
+                args=include_args,
+                when=when,
+                register=task_def.register,
+                name=task_def.name,
+                role=self.ctx.role,
+                notify=notify_result.value,
+            )
+
+            return Ok([include_task])
+
+    def _process_dynamic_include(
+        self, task_def: DynamicIncludeTasksDef, when: bool | str | list
+    ) -> Result[list[ResolvedTask]]:
+        eval_result = self._evaluate_template(AnalyzedValue.from_string(task_def.file), task_def)
+        if isinstance(eval_result, Err):
+            return eval_result
+
+        match eval_result.value:
+            case RuntimeDependent():
+                return Err(
+                    PlanError.from_task_def(
+                        f"include_tasks with runtime-dependent file path not supported: {task_def.file}", task_def
+                    )
+                )
+            case Static(value=resolved_file_path):
+                pass
+
+        if not resolved_file_path:
+            return Err(PlanError.from_task_def("include_tasks/import_tasks requires a file path", task_def))
+
+        if "{{" in resolved_file_path:
+            return Err(
+                PlanError.from_task_def(
+                    f"include_tasks with runtime-dependent file path not supported: {task_def.file}", task_def
+                )
+            )
+
+        resolved_path = resolve_tasks_path(resolved_file_path, self.playbook_dir, self.ctx.role, self.ctx.source_file)
+        if resolved_path is None:
+            return Err(PlanError.from_task_def(f"Could not find include_tasks file '{resolved_file_path}'", task_def))
+
+        child_defs, child_warnings, rel_included_path = load_and_resolve_include(
+            resolved_path, self.playbook_dir, self.ctx.role, lints=self._lints
+        )
+        self.warnings.extend(child_warnings)
+
+        with self.ctx.scoped(source_file=rel_included_path):
+            child_result = self._process_child_task_defs(child_defs)
+            if isinstance(child_result, Err):
+                return child_result
+            parsed_tasks = child_result.value
+
+            notify_result = self._resolve_notify(task_def)
+            if isinstance(notify_result, Err):
+                return notify_result
+
+            module_name = "import_tasks" if task_def.is_import else "include_tasks"
+            include_args = IncludeTasksArgs(file=task_def.file, tasks=parsed_tasks)
+
+            include_task = ResolvedTask(
+                module=module_name,
+                args=include_args,
+                when=when,
+                register=task_def.register,
+                name=task_def.name,
+                role=self.ctx.role,
+                notify=notify_result.value,
+            )
+
+            return Ok([include_task])
+
+    def _process_include_role(self, task_def: IncludeRoleDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+        for handler_def in task_def.handlers:
+            self.handler_registry.register(handler_def)
+
+        if not task_def.children:
+            return Ok([])
+
+        processed_tasks: list[ResolvedTask] = []
+        with self.ctx.scoped(role=task_def.role_name):
+            for child in task_def.children:
+                result = self.process_task_def(child)
+                if isinstance(result, Err):
+                    return result
+                processed_tasks.extend(result.value)
+
+        return Ok(processed_tasks)
+
+    def _process_include_vars(self, task_def: IncludeVarsDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+        file_path = task_def.file
+
+        if file_path is None:
+            return Err(PlanError.from_task_def("include_vars requires a file path", task_def))
+
+        eval_result = self._evaluate_template(AnalyzedValue.from_string(file_path), task_def)
+        if isinstance(eval_result, Err):
+            return eval_result
+
+        match eval_result.value:
+            case RuntimeDependent():
+                return Err(
+                    PlanError.from_task_def(
+                        f"include_vars with runtime-dependent file path not supported: {file_path}", task_def
+                    )
+                )
+            case Static(value=resolved_file_path):
+                pass
+
+        if "{{" in resolved_file_path:
+            return Err(
+                PlanError.from_task_def(
+                    f"include_vars with runtime-dependent file path not supported: {file_path}", task_def
+                )
+            )
+
+        resolved_path = self.ctx.resolve_vars_path(resolved_file_path)
+
+        if resolved_path is None:
+            search_desc = f"role '{self.ctx.role}' vars/" if self.ctx.role else "playbook vars/"
+            return Err(
+                PlanError.from_task_def(
+                    f"Variables file not found: {resolved_file_path} (searched {search_desc})", task_def
+                )
+            )
+
+        try:
+            vars_data = load_yaml_file(resolved_path)
+        except YAMLError as e:
+            return Err(PlanError.from_task_def(f"Failed to parse vars file {resolved_file_path}: {e}", task_def))
+        except Exception as e:
+            return Err(PlanError.from_task_def(f"Error loading vars file {resolved_file_path}: {e}", task_def))
+
+        if not isinstance(vars_data, dict):
+            return Err(
+                PlanError.from_task_def(
+                    f"Variables file must contain a dictionary, got {type(vars_data).__name__}: {resolved_file_path}",
+                    task_def,
+                )
+            )
+
+        for var_name, var_value in vars_data.items():
+            self.ctx.register_static_var_global(var_name, var_value)
+
+        resolved_args = {"vars": vars_data}
+        task = _create_typed_task(
+            module="include_vars",
+            args=resolved_args,
+            when=when,
+            register=task_def.register,
+            name=task_def.name,
+            role=self.ctx.role,
+        )
+
+        return Ok([task])
+
+    def _process_template(self, task_def: TemplateTaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+        eval_result = self._evaluate_template(task_def.module_args, task_def)
+        if isinstance(eval_result, Err):
+            return eval_result
+
+        match eval_result.value:
+            case Static(value=resolved_remaining):
+                pass
+            case RuntimeDependent():
+                resolved_remaining = task_def.module_args.raw
+
+        if isinstance(task_def.source, StaticTemplateSource):
+            src = task_def.source.src
+            if task_def.source.template_content is None or task_def.source.resolved_path is None:
+                return Err(PlanError.from_task_def(f"Template file not found: '{src}'", task_def))
+            err = self._validate_template_vars(
+                task_def.source.template_content, task_def.source.resolved_path, task_def
+            )
+            if err:
+                return Err(err)
+        else:
+            src_result = self._evaluate_template(task_def.source.src_template, task_def)
+            if isinstance(src_result, Err):
+                return src_result
+
+            match src_result.value:
+                case RuntimeDependent():
+                    return Err(PlanError.from_task_def("Cant have dynamically templated src for template", task_def))
+                case Static(value=concrete_src):
+                    pass
+
+            if isinstance(concrete_src, str) and ("{{" in concrete_src or "{%" in concrete_src):
+                return Err(PlanError.from_task_def("Cant have dynamically templated src for template", task_def))
+
+            src = concrete_src
+            resolved_path = self.ctx.resolve_template_path(src)
+            if not resolved_path or not resolved_path.exists():
+                return Err(PlanError.from_task_def(f"Template not found: {src}", task_def))
+            template_text = resolved_path.read_text()
+            content = AnalyzedValue.from_string(template_text, is_expression=False)
+            if content.analysis.set_vars:
+                from unsible.lints.jinja_set import build_diagnostic
+
+                self.warnings.append(
+                    build_diagnostic(
+                        content.analysis.set_vars, resolved_path, template_text, task_def, content.analysis
+                    )
+                )
+            if err := self._validate_template_vars(content, resolved_path, task_def):
+                return Err(err)
+
+        resolved_args = {"src": src, **(resolved_remaining if isinstance(resolved_remaining, dict) else {})}
+        return self._finalize_module_task("template", resolved_args, when, task_def)
+
+    def _finalize_module_task(
+        self, module: str, resolved_args: Any, when: bool | str | list, task_def: TaskDef
+    ) -> Result[list[ResolvedTask]]:
+        notify_result = self._resolve_notify(task_def)
+        if isinstance(notify_result, Err):
+            return notify_result
+
+        try:
+            task = _create_typed_task(
+                module=module,
+                args=resolved_args,
+                when=when,
+                register=task_def.register,
+                name=task_def.name,
+                role=self.ctx.role,
+                notify=notify_result.value,
+            )
+        except TypeError as e:
+            return Err(PlanError.from_task_def(str(e), task_def))
+
+        if task_def.register:
+            self.ctx.register_runtime_var(task_def.register, module)
+
+        return Ok([task])
+
+    def _create_task(self, task_def: ModuleTaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+        module = task_def.module
+        args = task_def.module_args
+
+        eval_result = self._evaluate_template(args, task_def)
+        if isinstance(eval_result, Err):
+            return eval_result
+
+        match eval_result.value:
+            case Static(value=resolved_args):
+                pass
+            case RuntimeDependent():
+                resolved_args = args.raw
+
+        if module == "fail" and when is True:
+            fail_msg = resolved_args.get("msg", "Failed as requested from task")
+            return Err(PlanError.from_task_def(f"Task will always fail: {fail_msg}", task_def))
+
+        if module == "assert" and when is True:
+            runtime_names = set(self.ctx.runtime_vars.keys())
+            failing_conditions = self._static_eval_assert_fails(args, runtime_names, task_def)
+            if failing_conditions:
+                conds = ", ".join(failing_conditions)
+                return Err(PlanError.from_task_def(f"Assertion will always fail due to '{conds}'", task_def))
+
+        result = self._finalize_module_task(module, resolved_args, when, task_def)
+        if isinstance(result, Err):
+            return result
+
+        if module == "set_fact":
+            facts = (
+                resolved_args
+                if not isinstance(resolved_args, dict) or "facts" not in resolved_args
+                else resolved_args.get("facts", {})
+            )
+            if isinstance(facts, dict):
+                if isinstance(eval_result.value, Static):
+                    for var_name, var_value in facts.items():
+                        self.ctx.register_static_var_global(var_name, var_value)
+                else:
+                    for var_name in facts:
+                        self.ctx.register_runtime_var(var_name, "set_fact")
+
+        if module == "service_facts":
+            self.ctx.register_runtime_var("services", "service_facts")
+
+        return result
+
+    def _process_handler(self, handler_def: HandlerTaskDef) -> Result[ResolvedHandler]:
+        runtime_vars = [handler_def.loop_var] if handler_def.loop is not None else []
+        with self.ctx.scoped(role=handler_def.role, source_file=handler_def.source_file, runtime_vars=runtime_vars):
+            eval_result = self._evaluate_template(handler_def.module_args, handler_def)
+            if isinstance(eval_result, Err):
+                return eval_result
+
+            match eval_result.value:
+                case Static(value=resolved_args):
+                    pass
+                case RuntimeDependent():
+                    resolved_args = handler_def.module_args.raw
+
+            return Ok(
+                ResolvedHandler(
+                    name=handler_def.name,
+                    listen=handler_def.listen,
+                    module=handler_def.module,
+                    args=parse_args(handler_def.module, resolved_args),
+                    role=handler_def.role,
+                    source_file=handler_def.source_file,
+                )
+            )
+
+    def _to_block_task(self, resolved: ResolvedTask) -> BlockTask:
+        return BlockTask(
+            module=resolved.module,
+            args=resolved.args,
+            when=resolved.when,
+            register=resolved.register,
+            loop=resolved.loop,
+            loop_var=resolved.loop_var,
+            name=resolved.name,
+            role=resolved.role,
+        )
+
+    def _process_child_task_defs(self, task_defs: list[TaskDef]) -> Result[list[BlockTask]]:
+        parsed_tasks: list[BlockTask] = []
+        for task_def in task_defs:
+            result = self.process_task_def(task_def)
+            if isinstance(result, Err):
+                return result
+
+            for resolved in result.value:
+                parsed_tasks.append(self._to_block_task(resolved))
+
+        return Ok(parsed_tasks)
+
+    def _build_inline_error(self, error: RawDiagnostic, task_def: TaskDef | HandlerTaskDef) -> PlanError:
+        if not error.undefined_vars:
+            return PlanError.from_task_def(error.message, task_def)
+
+        source_lines = task_def._raw_dict.source_lines
+        labels = _find_var_labels(source_lines, task_def._raw_dict.mark.line, error.undefined_vars)
+        if not labels:
+            return PlanError.from_task_def(error.message, task_def)
+
+        location = replace(TaskLocation.from_task_def(task_def), line_start=labels[0].line)
+        return PlanError(message=error.message, location=location, labels=labels)
+
+    def _evaluate_template(
+        self, value: TemplateInput | AnalyzedModuleArgs, task_def: TaskDef | HandlerTaskDef
+    ) -> Result[EvalResult]:
+        jinja_context = self.ctx.build_context()
+        runtime_var_names = set(self.ctx.runtime_vars.keys())
+        runtime_var_registry = self.ctx.runtime_vars
+
+        eval_result, warnings, error = self.evaluator.evaluate_template(
+            value, jinja_context, runtime_var_names, runtime_var_registry, self.ctx.role
+        )
+
+        for warning in warnings:
+            self.warn(warning.message, warning.rule, task_def)
+
+        if error:
+            return Err(self._build_inline_error(error, task_def))
+
+        return Ok(eval_result)
+
+    def _evaluate_condition(
+        self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]", task_def: TaskDef
+    ) -> Result[EvalResult]:
+        jinja_context = self.ctx.build_context()
+        runtime_var_names = set(self.ctx.runtime_vars.keys())
+        runtime_var_registry = self.ctx.runtime_vars
+
+        eval_result, warnings, error = self.evaluator.evaluate_condition(
+            analyzed_when, jinja_context, runtime_var_names, runtime_var_registry, self.ctx.role
+        )
+
+        for warning in warnings:
+            self.warn(warning.message, warning.rule, task_def)
+
+        if error:
+            return Err(self._build_inline_error(error, task_def))
+
+        return Ok(eval_result)
+
+    def _validate_template_vars(
+        self, analyzed: AnalyzedValue, source_path: Path, task_def: TaskDef
+    ) -> PlanError | None:
+        jinja_context = self.ctx.build_context()
+        runtime_var_names = set(self.ctx.runtime_vars.keys())
+
+        warnings, error = self.evaluator.validate_template_vars(
+            analyzed, jinja_context, runtime_var_names, self.ctx.role
+        )
+
+        for warning in warnings:
+            self.warn(warning.message, warning.rule, task_def)
+
+        if error:
+            if not error.undefined_vars:
+                return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
+
+            j2_text = source_path.read_text()
+            labels = _find_var_labels(j2_text.splitlines(), 0, error.undefined_vars)
+            if not labels:
+                return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
+
+            notes: tuple[Note, ...] = ()
+            task_start = task_def._raw_dict.mark.line if task_def._raw_dict.mark else 0
+            src_val = None
+            assert isinstance(task_def, TemplateTaskDef)
+            args = task_def._raw_dict.get(task_def.module_key)
+            if isinstance(args, dict):
+                src_val = args.get("src")
+            if isinstance(src_val, MarkedStr):
+                src_label = Label(
+                    line=src_val.mark.line,
+                    col=src_val.mark.column,
+                    end_col=src_val.mark.column + len(str(src_val)),
+                    text="this template",
+                )
+                notes = (
+                    Note(
+                        header="from this task:",
+                        file_path=task_def.source_file,
+                        line_start=task_start,
+                        labels=(src_label,),
+                    ),
+                )
+
+            location = TaskLocation(
+                source_file=str(source_path),
+                task_module="template",
+                line_start=labels[0].line,
+            )
+            return PlanError(
+                message=error.message,
+                location=location,
+                labels=labels,
+                notes=notes,
+            )
+
+        return None
+
+    def _is_static_loop(self, evaluated_value: Any) -> bool:
+        if not isinstance(evaluated_value, list):
+            return False
+        return is_static_value(evaluated_value)
+
+    def _static_eval_assert_fails(
+        self, args: AnalyzedModuleArgs, runtime_names: set[str], task_def: TaskDef
+    ) -> list[MarkedStr | str]:
+        failed_conditions: list[MarkedStr | str] = []
+
+        for path, leaf in args.leaves.items():
+            if len(path) >= 1 and path[0] == "that" and isinstance(leaf, AnalyzedCondition):
+                if leaf.analysis.all_vars & runtime_names:
+                    continue
+
+                cond_result = self._evaluate_condition(leaf, task_def)
+                if (
+                    isinstance(cond_result, Ok)
+                    and isinstance(cond_result.value, Static)
+                    and cond_result.value.value is False
+                ):
+                    failed_conditions.append(leaf.raw)
+
+        if isinstance(args.raw, dict):
+            that = args.raw.get("that", [])
+            if isinstance(that, str):
+                that = [that]
+            for condition in that:
+                if isinstance(condition, bool) and not condition:
+                    failed_conditions.append(str(condition))
+
+        return failed_conditions
+
+
+def _create_typed_task(
+    module: str,
+    args: Any,
+    when: bool | str | list,
+    register: str | None,
+    name: str | None = None,
+    role: str | None = None,
+    notify: list[str] | None = None,
+) -> ResolvedTask:
+    typed_args = parse_args(module, args)
+    return ResolvedTask(
+        module=module, args=typed_args, when=when, register=register, name=name, role=role, notify=notify or []
+    )

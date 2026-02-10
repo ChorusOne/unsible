@@ -1,0 +1,41 @@
+from yaml import Mark
+
+from unsible.errors import Result
+from unsible.lints import ALL_LINTS
+from unsible.plan_builder import PlanBuilder
+from unsible.resolver import PlayResolver
+from unsible.task_def import parse_tasks, set_source_file_recursive
+from unsible.yaml import MarkedDict, MarkedInt, MarkedStr
+
+_DUMMY_MARK = Mark("dummy mark", 0, 0, 0, None, 0)
+
+
+def _mark_recursive(obj):
+    if isinstance(obj, dict) and not isinstance(obj, MarkedDict):
+        return MarkedDict(
+            {_mark_recursive(k): _mark_recursive(v) for k, v in obj.items()},
+            _DUMMY_MARK,
+        )
+    if isinstance(obj, list):
+        return [_mark_recursive(item) for item in obj]
+    if isinstance(obj, str) and not isinstance(obj, MarkedStr):
+        return MarkedStr(obj, _DUMMY_MARK)
+    if isinstance(obj, bool):
+        return obj
+    if isinstance(obj, int) and not isinstance(obj, MarkedInt):
+        return MarkedInt(obj, _DUMMY_MARK, obj)
+    return obj
+
+
+def build_from_dicts(builder: PlanBuilder, task_dicts: list[dict]) -> Result:
+    source = builder.ctx.source_file or "(test)"
+    task_dicts = [_mark_recursive(t) for t in task_dicts]
+    for t in task_dicts:
+        set_source_file_recursive([t], source, only_if_missing=True)
+    task_defs = parse_tasks(task_dicts, source)
+    resolver = PlayResolver(builder.playbook_dir, builder.play_handlers, builder._lints)
+    task_defs, resolver_diagnostics = resolver.resolve(task_defs)
+    result = builder.build(task_defs)
+    if hasattr(result, "value") and hasattr(result.value, "warnings"):
+        result.value.warnings.extend(resolver_diagnostics)
+    return result

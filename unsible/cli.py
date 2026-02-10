@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+import argparse
+import sys
+import traceback
+from pathlib import Path
+
+from yaml import YAMLError
+
+from unsible import builtin_rules
+from unsible.config import DEFAULT_CONFIG, list_lints, load_config
+from unsible.errors import Err, YamlParseError, format_basic, format_github
+from unsible.fancy import format_fancy
+from unsible.inventory import load_inventory_with_limit
+from unsible.lints import get_active_lints
+from unsible.task_def import BlockTaskDef, IncludeRoleDef, IncludeTasksDef, TaskDef
+from unsible.validation_runner import (
+    ParsedPlay,
+    parse_playbook_plays,
+    prepare_play,
+    validate_play,
+)
+from unsible.yaml import load_yaml_file
+
+
+def existing_file(path: str) -> Path:
+    p = Path(path)
+    if not p.exists():
+        raise argparse.ArgumentTypeError(f"File not found: {path}")
+    return p
+
+
+def print_task_tree(tasks: list[TaskDef], depth: int = 1) -> None:
+    indent = "  " * depth
+    for task in tasks:
+        if isinstance(task, BlockTaskDef):
+            print(f"{indent}[block] {task.name or ''}")
+            print_task_tree(task.block_tasks, depth + 1)
+        elif isinstance(task, IncludeTasksDef):
+            label = "import_tasks" if task.is_import else "include_tasks"
+            print(f"{indent}[{label}] {task.name or task.file}")
+            print_task_tree(task.children, depth + 1)
+        elif isinstance(task, IncludeRoleDef):
+            print(f"{indent}[role] {task.name or task.role_name}")
+            print_task_tree(task.children, depth + 1)
+        else:
+            print(f"{indent}{task.name or '(unnamed)'}")
+
+
+def load_user_config(args):
+    config = DEFAULT_CONFIG
+    if args.config:
+        try:
+            config = load_config(args.config)
+        except ValueError as e:
+            print(f"Error: Invalid unsible config: {e}", file=sys.stderr)
+            sys.exit(1)
+    return config
+
+
+def parse_and_lint_playbooks(playbook_paths, lints, config, formatter) -> tuple[list[ParsedPlay], set]:
+    from unsible.errors import YamlParseError
+
+    plays = []
+    warns = set()
+    for pb in playbook_paths:
+        try:
+            _plays = parse_playbook_plays(pb, lints)
+        except YamlParseError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+        for play in _plays:
+            plays.append(play)
+            # print_task_tree(play.parsed_tasks)
+            for w in play.lint_warnings:
+                if w not in warns and config.should_show(w):
+                    warns.add(w)
+                    print(formatter(w, w.rule.id))
+
+    return plays, warns
+
+
+def _select_formatter(fmt: str):
+    if fmt == "github":
+        return format_github
+    if fmt == "basic":
+        return format_basic
+    return format_fancy
+
+
+def cmd_lint(args) -> None:
+    config = load_user_config(args)
+    lints = get_active_lints(config.disabled_lints)
+    formatter = _select_formatter(args.format)
+    try:
+        parse_and_lint_playbooks(args.playbook, lints, config, formatter)
+    except YamlParseError as e:
+        print(e)
+        sys.exit(1)
+
+
+def cmd_eval(args) -> None:
+    config = load_user_config(args)
+    lints = get_active_lints(config.disabled_lints)
+    formatter = _select_formatter(args.format)
+    in_ci = args.format == "github"
+
+    plays, warns = parse_and_lint_playbooks(args.playbook, lints, config, formatter)
+
+    extra_vars = {}
+    if args.extra_vars:
+        for ev_file in args.extra_vars:
+            try:
+                loaded = load_yaml_file(ev_file)
+                if not isinstance(loaded, dict):
+                    print(
+                        f"Error: Extra vars file must contain a YAML dictionary, got {type(loaded).__name__}: {ev_file}",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
+                extra_vars.update(loaded)
+            except YAMLError as e:
+                print(f"Error: Invalid YAML in extra vars file {ev_file}: {e}", file=sys.stderr)
+                sys.exit(1)
+
+    try:
+        inv = load_inventory_with_limit(args.inventory, limit=args.limit)
+    except FileNotFoundError:
+        print(f"Error: Inventory not found: {args.inventory}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.limit and not inv.hosts:
+        print(f"Error: Limit '{args.limit}' matched no hosts", file=sys.stderr)
+        sys.exit(1)
+
+    success_count = 0
+    failure_count = 0
+    dead: set[str] = set()
+
+    for play in plays:
+        prepared = prepare_play(play, inv, extra_vars)
+
+        play_desc = f"{play.play_idx + 1}/{play.total_plays}: {play.play.name or '(unnamed)'}"
+        if not in_ci:
+            print(f"\nPlay {play_desc}")
+
+        if not prepared:
+            host_patterns = ", ".join(str(h) for h in play.play.hosts)
+            if not in_ci:
+                print(f"  Matched 0 hosts (targeting: {host_patterns})")
+            continue
+
+        if not in_ci:
+            print(f"  Validating {prepared.task_count} task(s) for {prepared.host_count} host(s)")
+
+        for validation in validate_play(
+            prepared,
+            dead,
+            lints=lints,
+            check_mode=args.check,
+            extra_vars=extra_vars,
+            evaluate_branches=not args.strict_templates,
+            safe_lookup_plugins=config.safe_lookup_plugins,
+        ):
+            if isinstance(validation.result, Exception):
+                exc = validation.result
+                print(f"  ✗ [{validation.host}] Unexpected error: {exc}", file=sys.stderr)
+                print(f"\nTraceback for {validation.host}:", file=sys.stderr)
+                traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+                print("", file=sys.stderr)
+                failure_count += 1
+            else:
+                result = validation.result
+                if isinstance(result, Err):
+                    f = formatter(result.error, validation.host)
+                    print(f)
+                    failure_count += 1
+                else:
+                    for task in result.value.tasks:
+                        success_count += 1
+                    for w in result.value.warnings:
+                        if w in warns:
+                            continue
+                        if not config.should_show(w):
+                            continue
+                        warns.add(w)
+                        if w.rule is not builtin_rules.NOT_IMPLEMENTED:
+                            print(formatter(w, validation.host))
+
+    if not in_ci:
+        print(f"\n{'=' * 60}")
+        print(f"Summary: {success_count} succeeded, {failure_count} failed")
+        print("=" * 60)
+
+    if failure_count > 0:
+        sys.exit(1)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        prog="unsible",
+        description="Unsible — opinionated Ansible linter and validator",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--list-lints", action="store_true", default=False, help="List all available lint rules and exit"
+    )
+
+    subparsers = parser.add_subparsers(dest="command")
+
+    lint_parser = subparsers.add_parser("lint", help="Lint playbooks (structure and rule checks)")
+    lint_parser.add_argument("playbook", nargs="+", type=existing_file, help="Playbook YAML files to lint")
+    lint_parser.add_argument(
+        "--format", choices=["fancy", "basic", "github"], default="fancy", help="Output format (default: fancy)"
+    )
+    lint_parser.add_argument(
+        "-c", "--config", metavar="FILE", type=existing_file, help="Path to Unsible configuration file"
+    )
+
+    eval_parser = subparsers.add_parser("eval", help="Evaluate templates against inventory hosts")
+    eval_parser.add_argument("playbook", nargs="+", type=existing_file, help="Playbook YAML files to evaluate")
+    eval_parser.add_argument(
+        "-i", "--inventory", default="inventory.ini", help="Inventory file or directory (default: inventory.ini)"
+    )
+    eval_parser.add_argument(
+        "-e",
+        "--extra-vars",
+        metavar="FILE",
+        type=existing_file,
+        action="append",
+        default=[],
+        help="Load additional variables from YAML file (can be specified multiple times)",
+    )
+    eval_parser.add_argument("-l", "--limit", help="Limit to specific host or group pattern")
+    eval_parser.add_argument("-C", "--check", action="store_true", default=False, help="Run with check_mode=True")
+    eval_parser.add_argument(
+        "--format", choices=["fancy", "basic", "github"], default="fancy", help="Output format (default: fancy)"
+    )
+    eval_parser.add_argument(
+        "-c", "--config", metavar="FILE", type=existing_file, help="Path to Unsible configuration file"
+    )
+    eval_parser.add_argument(
+        "--strict-templates",
+        action="store_true",
+        default=False,
+        help="Require all template variables to be defined, even in untaken branches",
+    )
+
+    args = parser.parse_args()
+
+    if args.list_lints:
+        for lint_id, description in list_lints():
+            print(f"  {lint_id}: {description}")
+        return
+
+    if args.command == "lint":
+        cmd_lint(args)
+    elif args.command == "eval":
+        cmd_eval(args)
+    else:
+        parser.print_help()
+
+
+def cli():
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n\nInterrupted by user", file=sys.stderr)
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    cli()

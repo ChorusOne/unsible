@@ -1,0 +1,232 @@
+import os
+from dataclasses import dataclass, field
+
+from unsible.task_def import set_source_file_recursive
+from unsible.yaml import (
+    MarkedDict,
+    MarkedStr,
+    load_yaml_file,
+    load_yaml_file_all,
+    load_yaml_vars_file,
+)
+
+RoleDependency = tuple[str, str | list | None, dict]
+
+
+def load_role_meta(role_name: str, playbook_dir: str = ".") -> dict:
+    role_base = find_role_base(playbook_dir)
+    if not role_base:
+        return {}
+    for ext in ("yml", "yaml"):
+        meta_path = os.path.join(role_base, role_name, "meta", f"main.{ext}")
+        if os.path.exists(meta_path):
+            return load_yaml_file(meta_path) or {}
+    return {}
+
+
+def resolve_role_dependencies(
+    role_list: list,
+    playbook_dir: str,
+    ancestors: set[str] | None = None,
+) -> list[RoleDependency]:
+    if ancestors is None:
+        ancestors = set()
+
+    result: list[RoleDependency] = []
+    seen: set[str] = set()
+
+    for role_entry in role_list:
+        role_name: str
+        if isinstance(role_entry, str):
+            role_name = role_entry
+            when_cond = None
+            metadata: dict = {}
+        elif isinstance(role_entry, dict):
+            name_or_none = role_entry.get("name") or role_entry.get("role")
+            if not name_or_none:
+                raise ValueError(f"Role entry must have 'name' or 'role' key: {role_entry}")
+            role_name = name_or_none
+            when_cond = role_entry.get("when")
+            metadata = {k: v for k, v in role_entry.items() if k not in ("name", "role", "when")}
+        else:
+            raise ValueError(f"Invalid role entry: {role_entry}")
+
+        if role_name in ancestors:
+            cycle_path = " -> ".join(list(ancestors) + [role_name])
+            raise ValueError(f"Circular role dependency detected: {cycle_path}")
+
+        if role_name in seen:
+            continue
+
+        meta = load_role_meta(role_name, playbook_dir)
+        dependencies = meta.get("dependencies", [])
+
+        if dependencies:
+            new_ancestors = ancestors | {role_name}
+            dep_resolved = resolve_role_dependencies(dependencies, playbook_dir, new_ancestors)
+            for dep_name, dep_when, dep_meta in dep_resolved:
+                if dep_name not in seen:
+                    result.append((dep_name, dep_when, dep_meta))
+                    seen.add(dep_name)
+
+        result.append((role_name, when_cond, metadata))
+        seen.add(role_name)
+
+    return result
+
+
+@dataclass
+class Play:
+    name: str | None
+    hosts: list[str]
+    tasks: list[MarkedDict]
+    handlers: list[MarkedDict]
+    vars: dict
+    tags: list[str] = field(default_factory=list)
+    serial: int | None = None
+
+    @staticmethod
+    def from_dict(play_dict: dict, playbook_dir: str, playbook_filename: str) -> "Play":
+        name = play_dict.get("name")
+
+        host_pattern = play_dict.get("hosts", [])
+        if isinstance(host_pattern, str):
+            hosts = [host_pattern]
+        elif isinstance(host_pattern, list):
+            hosts = host_pattern
+        else:
+            hosts = []
+
+        play_vars = {}
+        resolved_roles = []
+
+        if "roles" in play_dict:
+            role_list = play_dict["roles"]
+            if isinstance(role_list, str):
+                role_list = [role_list]
+            resolved_roles = resolve_role_dependencies(role_list, playbook_dir)
+
+            for role_name, when_cond, metadata in resolved_roles:
+                role_defaults = load_role_defaults(role_name, playbook_dir)
+                play_vars.update(role_defaults)
+
+        if "vars_files" in play_dict:
+            vars_files = play_dict["vars_files"]
+            if isinstance(vars_files, str):
+                vars_files = [vars_files]
+
+            for vars_file in vars_files:
+                vars_file_path = os.path.join(playbook_dir, vars_file)
+                if os.path.exists(vars_file_path):
+                    vars_data = load_yaml_vars_file(vars_file_path)
+                    if vars_data:
+                        play_vars.update(vars_data)
+
+        for role_name, when_cond, metadata in resolved_roles:
+            role_vars = load_role_vars(role_name, playbook_dir)
+            play_vars.update(role_vars)
+
+        if "vars" in play_dict:
+            play_vars.update(play_dict["vars"])
+
+        tags = play_dict.get("tags", [])
+        if isinstance(tags, str):
+            tags = [tags]
+        serial = play_dict.get("serial")
+
+        play_tasks = []
+
+        for role_name, when_cond, metadata in resolved_roles:
+            include_role_task: MarkedDict = MarkedDict(
+                {
+                    MarkedStr("include_role", None): MarkedDict({MarkedStr("name", None): role_name}, None),
+                    MarkedStr("_role", None): role_name,
+                    MarkedStr("_source_file", None): playbook_filename,
+                },
+                None,
+            )
+            if when_cond:
+                include_role_task[MarkedStr("when", None)] = when_cond
+            if metadata:
+                include_role_task.update(metadata)
+
+            play_tasks.append(include_role_task)
+
+        if "tasks" in play_dict:
+            tasks = play_dict["tasks"]
+            set_source_file_recursive(tasks, playbook_filename)
+            play_tasks.extend(tasks)
+
+        play_handlers: list[MarkedDict] = []
+        if "handlers" in play_dict:
+            raw_handlers = play_dict["handlers"]
+            set_source_file_recursive(raw_handlers, playbook_filename)
+            play_handlers.extend(raw_handlers)
+
+        return Play(
+            name=name, hosts=hosts, tasks=play_tasks, handlers=play_handlers, vars=play_vars, tags=tags, serial=serial
+        )
+
+
+def find_role_base(playbook_dir: str) -> str | None:
+    current = os.path.abspath(playbook_dir)
+    while current != os.path.dirname(current):
+        roles_path = os.path.join(current, "roles")
+        if os.path.isdir(roles_path):
+            return roles_path
+        current = os.path.dirname(current)
+    if os.path.isdir("roles"):
+        return "roles"
+    return None
+
+
+def load_role_defaults(role_name: str, playbook_dir: str = ".") -> dict:
+    role_base = find_role_base(playbook_dir)
+    if not role_base:
+        return {}
+
+    for ext in "yml", "yaml":
+        defaults_path = os.path.join(role_base, role_name, "defaults", f"main.{ext}")
+        if os.path.exists(defaults_path):
+            var_data = load_yaml_vars_file(defaults_path)
+            return var_data if var_data else {}
+
+    return {}
+
+
+def load_role_vars(role_name: str, playbook_dir: str = ".") -> dict:
+    role_base = find_role_base(playbook_dir)
+    if not role_base:
+        return {}
+
+    for ext in "yml", "yaml":
+        vars_path = os.path.join(role_base, role_name, "vars", f"main.{ext}")
+        if os.path.exists(vars_path):
+            var_data = load_yaml_vars_file(vars_path)
+            return var_data if var_data else {}
+
+    return {}
+
+
+def parse_playbook(pb_path: str) -> list[Play]:
+    playbook_dir = os.path.dirname(os.path.abspath(pb_path))
+    playbook_filename = os.path.abspath(pb_path)
+
+    plays_list = []
+
+    playbooks = load_yaml_file_all(pb_path)
+
+    for doc in playbooks:
+        if isinstance(doc, list):
+            play_dicts = doc
+        else:
+            play_dicts = [doc]
+
+        for play_dict in play_dicts:
+            if "ansible.builtin.import_playbook" in play_dict or "import_playbook" in play_dict:
+                continue
+
+            play = Play.from_dict(play_dict, playbook_dir, playbook_filename)
+            plays_list.append(play)
+
+    return plays_list

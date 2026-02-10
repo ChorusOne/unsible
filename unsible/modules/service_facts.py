@@ -1,0 +1,20 @@
+from dataclasses import dataclass
+from typing import Any
+
+from jinja2 import Environment
+
+from unsible.lib import TaskResult
+
+
+class ServiceFactsResult(TaskResult):
+    ansible_facts: dict[str, Any]
+
+
+@dataclass
+class ServiceFactsArgs:
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]):
+        return cls()
+
+    def resolve(self, context: dict, jinja_env: Environment) -> "ServiceFactsArgs":
+        return ServiceFactsArgs()

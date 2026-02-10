@@ -1,0 +1,22 @@
+# Unsible configuration
+
+# Optional warning filter module. Must define create_filter() returning an object
+# with a should_show(diagnostic) -> bool method.
+# warning_filter = "basic_filter.py"
+
+safe_lookup_plugins = []
+
+# Run `unsible --list-lints` to see all available lint rules.
+# All lints enabled by default. Uncomment and remove entries to disable specific lints.
+disabled_lints = [
+    "risky-octal",
+    "risky-file-permissions",
+    "key-order",
+]
+
+# Per-lint file overrides. Patterns are matched against source file paths relative to cwd.
+# Supports glob patterns (*, **, ?).
+#
+# Example: disable no-jinja-when for legacy playbooks
+# [overrides.no-jinja-when]
+# ignore_files = ["legacy/*.yml", "roles/old_role/*"]

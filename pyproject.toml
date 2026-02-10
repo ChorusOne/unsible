@@ -1,0 +1,40 @@
+[project]
+name = "unsible"
+version = "0.1.0"
+description = "Opinionated subset of Ansible"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+keywords = ["ansible", "automation", "configuration-management", "devops"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+]
+dependencies = [
+    "jinja2",
+    "jmespath",
+    "orjson",
+    "packaging",
+    "pyyaml",
+]
+
+[project.scripts]
+unsible-inventory = "unsible.inventory_cli:cli"
+unsible = "unsible.cli:cli"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ty",
+    "ruff",
+    "types-jmespath",
+    "types-PyYAML",
+]
+
+[tool.setuptools.packages.find]
+exclude = ["tests*"]
