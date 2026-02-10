@@ -1,7 +1,6 @@
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
 from unsible.modules.include_vars import IncludeVarsArgs
-from unsible.plan_builder import PlanBuilder
 
 
 def test_include_vars_simple(tmp_path):
@@ -11,7 +10,7 @@ def test_include_vars_simple(tmp_path):
 
     tasks = [{"include_vars": "defaults.yml"}, {"debug": {"msg": "App {{ app_name }} on port {{ app_port }}"}}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -33,7 +32,7 @@ def test_include_vars_dict_format(tmp_path):
 
     tasks = [{"include_vars": {"file": "config.yml"}}, {"debug": {"var": "db_host"}}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -46,7 +45,7 @@ def test_include_vars_playbook_relative(tmp_path):
 
     tasks = [{"include_vars": "data.yml"}, {"debug": {"msg": "Value is {{ value }}"}}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -66,7 +65,7 @@ def test_include_vars_multiple_files(tmp_path):
         {"debug": {"msg": "{{ app_name }} uses {{ db_name }}"}},
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -83,7 +82,7 @@ def test_include_vars_with_static_template_in_path(tmp_path):
 
     tasks = [{"include_vars": "config_{{ env_type }}.yml"}]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "localhost", {"localhost": {"env_type": "prod"}}, {}, str(tmp_path), {}, False, {}, frozenset(), [], "."
     )
     result = build_from_dicts(builder, tasks)
@@ -95,7 +94,7 @@ def test_include_vars_with_static_template_in_path(tmp_path):
 def test_include_vars_file_not_found(tmp_path):
     tasks = [{"include_vars": "missing.yml"}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Err)
@@ -109,7 +108,7 @@ def test_include_vars_invalid_yaml(tmp_path):
 
     tasks = [{"include_vars": "bad.yml"}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Err)
@@ -122,7 +121,7 @@ def test_include_vars_non_dict_content(tmp_path):
 
     tasks = [{"include_vars": "list.yml"}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Err)
@@ -132,7 +131,7 @@ def test_include_vars_non_dict_content(tmp_path):
 def test_include_vars_runtime_dependent_path(tmp_path):
     tasks = [{"command": "echo test", "register": "result"}, {"include_vars": "config_{{ result.stdout }}.yml"}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Err)
@@ -146,7 +145,7 @@ def test_include_vars_in_block(tmp_path):
 
     tasks = [{"block": [{"include_vars": "data.yml"}, {"debug": {"msg": "x = {{ x }}"}}]}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -164,7 +163,7 @@ def test_include_vars_with_when_clause(tmp_path):
 
     tasks = [{"include_vars": "data.yml", "when": "load_vars"}]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "localhost", {"localhost": {"load_vars": True}}, {}, str(tmp_path), {}, False, {}, frozenset(), [], "."
     )
     result = build_from_dicts(builder, tasks)
@@ -186,7 +185,7 @@ def test_include_vars_vars_available_in_subsequent_tasks(tmp_path):
         {"debug": {"msg": "{{ full_path }}"}},
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -209,7 +208,7 @@ def test_include_vars_undefined_to_defined(tmp_path):
         {"debug": {"msg": "Value: {{ my_var }}"}},
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)

@@ -1,8 +1,7 @@
 import yaml
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 def test_service_facts_registers_services_var():
@@ -17,7 +16,7 @@ def test_service_facts_registers_services_var():
 
     tasks = yaml.safe_load(playbook_content)
     host_vars = {"localhost": {"ansible_host": "localhost"}}
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars={},
@@ -48,7 +47,7 @@ def test_service_facts_in_when_clause():
 
     tasks = yaml.safe_load(playbook_content)
     host_vars = {"localhost": {"ansible_host": "localhost"}}
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars={},
@@ -78,7 +77,7 @@ def test_service_facts_with_ansible_builtin_prefix():
 
     tasks = yaml.safe_load(playbook_content)
     host_vars = {"localhost": {"ansible_host": "localhost"}}
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars={},
@@ -110,7 +109,7 @@ def test_service_facts_in_block():
 
     tasks = yaml.safe_load(playbook_content)
     host_vars = {"localhost": {"ansible_host": "localhost"}}
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars={},

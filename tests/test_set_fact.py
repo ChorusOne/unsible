@@ -1,11 +1,10 @@
-from tests.helpers import build_from_dicts
-from unsible.plan_builder import PlanBuilder
+from tests.helpers import build_from_dicts, make_builder
 
 
 def test_set_fact_basic():
     tasks = [{"set_fact": {"my_var": "hello"}}, {"debug": {"msg": "{{ my_var }}"}}]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 2
@@ -18,7 +17,7 @@ def test_set_fact_basic():
 def test_set_fact_in_block():
     tasks = [{"block": [{"set_fact": {"block_var": "value1"}}, {"debug": {"msg": "{{ block_var }}"}}]}]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -33,7 +32,7 @@ def test_set_fact_with_register_variable():
         {"set_fact": {"processed": "{{ result.stdout }}"}},
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 2
@@ -44,7 +43,7 @@ def test_set_fact_with_register_variable():
 def test_set_fact_multiple_vars():
     tasks = [{"set_fact": {"var1": "value1", "var2": "value2"}}, {"debug": {"msg": "{{ var1 }} and {{ var2 }}"}}]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 2
@@ -62,7 +61,7 @@ def test_set_fact_nested_in_block():
         },
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 2
@@ -83,7 +82,7 @@ def test_set_fact_in_include_tasks(tmp_path):
 
     tasks = [{"include_tasks": str(tasks_file)}]
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -96,7 +95,7 @@ def test_set_fact_chained():
         {"debug": {"msg": "{{ second }}"}},
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 3
@@ -110,7 +109,7 @@ def test_set_fact_chained():
 def test_set_fact_with_list_from_template():
     tasks = [{"set_fact": {"my_list": "{{ ['all', 'ops'] | list }}"}}]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1

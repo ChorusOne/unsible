@@ -3,9 +3,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 @pytest.fixture
@@ -46,7 +45,7 @@ def create_role(playbook_dir, role_name, tasks, meta=None, defaults=None, vars_d
 def builder(temp_playbook_dir):
     host_vars = {"localhost": {"http_port": 8080}}
     group_vars = {"env": "production"}
-    return PlanBuilder("localhost", host_vars, group_vars, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
+    return make_builder("localhost", host_vars, group_vars, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
 
 
 def test_include_role_flattens_tasks(builder, temp_playbook_dir):
@@ -121,7 +120,7 @@ def test_include_role_with_tasks_from(temp_playbook_dir):
     with open(tasks_dir / "install.yml", "w") as f:
         yaml.dump([{"debug": {"msg": "install task"}}], f)
 
-    builder = PlanBuilder("localhost", {}, {}, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"include_role": {"name": "multi_tasks", "tasks_from": "install"}}]
 

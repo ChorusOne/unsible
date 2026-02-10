@@ -1,14 +1,12 @@
 import pytest
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder, make_context
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
-from unsible.plan_context import PlanContext
 
 
 @pytest.fixture
 def builder():
-    return PlanBuilder(
+    return make_builder(
         host="localhost",
         host_vars={},
         group_vars={},
@@ -23,7 +21,7 @@ def builder():
 
 
 def _make_ctx(group_vars=None, host_vars=None, extra_vars=None):
-    return PlanContext(
+    return make_context(
         host="testhost",
         host_vars=host_vars or {},
         group_vars=group_vars or {},
@@ -38,7 +36,7 @@ def _make_ctx(group_vars=None, host_vars=None, extra_vars=None):
 
 
 def test_late_binding_set_fact_updates_group_var_template():
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars={},
         group_vars={"a": "{{ b }}", "b": "initial"},
@@ -63,7 +61,7 @@ def test_late_binding_set_fact_updates_group_var_template():
 
 
 def test_late_binding_multiple_updates():
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars={},
         group_vars={"a": "{{ b }}", "b": "initial"},
@@ -91,7 +89,7 @@ def test_late_binding_multiple_updates():
 
 
 def test_cascading_invalidation_through_chain():
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars={},
         group_vars={"a": "{{ b }}", "b": "{{ c }}", "c": "original"},
@@ -194,7 +192,7 @@ def test_late_binding_with_include_vars(tmp_path, builder):
     vars_file = tmp_path / "extra.yaml"
     vars_file.write_text("b: from_file\n")
 
-    builder_with_gv = PlanBuilder(
+    builder_with_gv = make_builder(
         host="localhost",
         host_vars={},
         group_vars={"a": "{{ b }}", "b": "initial"},

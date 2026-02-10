@@ -1,12 +1,12 @@
 from pathlib import Path
 
-from unsible.plan_context import PlanContext
+from tests.helpers import make_context
 
 
 def test_ansible_compatible_lookup_plugin_loading():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -28,7 +28,7 @@ def test_ansible_compatible_lookup_plugin_loading():
 def test_ansible_role_specific_lookup_plugin():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -53,7 +53,7 @@ def test_ansible_role_specific_lookup_plugin():
 def test_ansible_lookup_plugin_with_variables():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -83,7 +83,7 @@ def test_ansible_lookup_plugin_with_variables():
 def test_ansible_lookup_plugin_multiple_terms():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -110,7 +110,7 @@ def test_ansible_lookup_plugin_multiple_terms():
 def test_ansible_lookup_plugin_caching_by_role():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},

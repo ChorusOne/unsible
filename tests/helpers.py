@@ -3,6 +3,7 @@ from yaml import Mark
 from unsible.errors import Result
 from unsible.lints import ALL_LINTS
 from unsible.plan_builder import PlanBuilder
+from unsible.plan_context import PlanContext, _scan_var_deps, scan_shared_var_deps
 from unsible.resolver import PlayResolver
 from unsible.task_def import parse_tasks, set_source_file_recursive
 from unsible.yaml import MarkedDict, MarkedInt, MarkedStr
@@ -25,6 +26,68 @@ def _mark_recursive(obj):
     if isinstance(obj, int) and not isinstance(obj, MarkedInt):
         return MarkedInt(obj, _DUMMY_MARK, obj)
     return obj
+
+
+def make_builder(
+    host,
+    host_vars={},
+    group_vars={},
+    playbook_dir=".",
+    groups={},
+    check_mode=False,
+    extra_vars={},
+    safe_lookup_plugins=frozenset(),
+    lints=[],
+    inventory_dir=".",
+    **kwargs,
+):
+    shared = scan_shared_var_deps(group_vars, extra_vars)
+    host_dep = _scan_var_deps(host_vars.get(host, {}))
+    merged = ({**shared[0], **host_dep[0]}, shared[1] | host_dep[1])
+    return PlanBuilder(
+        host,
+        host_vars,
+        group_vars,
+        playbook_dir,
+        groups,
+        check_mode,
+        extra_vars,
+        safe_lookup_plugins,
+        lints,
+        inventory_dir,
+        merged,
+        **kwargs,
+    )
+
+
+def make_context(
+    host,
+    host_vars={},
+    group_vars={},
+    playbook_dir=".",
+    groups={},
+    check_mode=False,
+    warn=lambda *a: None,
+    extra_vars={},
+    safe_lookup_plugins=frozenset(),
+    inventory_dir=".",
+):
+    shared = scan_shared_var_deps(group_vars, extra_vars)
+    host_dep = _scan_var_deps(host_vars.get(host, {}))
+    merged = ({**shared[0], **host_dep[0]}, shared[1] | host_dep[1])
+    return PlanContext(
+        host,
+        host_vars,
+        group_vars,
+        playbook_dir,
+        groups,
+        check_mode,
+        warn,
+        extra_vars,
+        safe_lookup_plugins,
+        inventory_dir,
+        merged,
+    )
 
 
 def build_from_dicts(builder: PlanBuilder, task_dicts: list[dict]) -> Result:

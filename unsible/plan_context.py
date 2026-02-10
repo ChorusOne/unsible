@@ -64,9 +64,12 @@ def _collect_deps_into(value: Any, out: set[str]) -> None:
             _collect_deps_into(item, out)
 
 
+ScannedVarDeps = tuple[dict[str, frozenset[str]], set[str]]
+
+
 def _scan_var_deps(
     vars_dict: dict[str, Any],
-) -> tuple[dict[str, frozenset[str]], set[str]]:
+) -> ScannedVarDeps:
     template_deps: dict[str, frozenset[str]] = {}
     nested_template_keys: set[str] = set()
     for key, value in vars_dict.items():
@@ -82,6 +85,48 @@ def _scan_var_deps(
     return template_deps, nested_template_keys
 
 
+def scan_shared_var_deps(*var_dicts: dict[str, Any]) -> ScannedVarDeps:
+    merged: dict[str, Any] = {}
+    for d in var_dicts:
+        merged.update(d)
+    return _scan_var_deps(merged)
+
+
+class InventoryCache:
+    def __init__(self, all_group_vars: dict, extra_vars: dict) -> None:
+        self._base_deps: ScannedVarDeps = scan_shared_var_deps(all_group_vars, extra_vars)
+        self._play_deps: ScannedVarDeps = ({}, set())
+        self._play_var_keys: frozenset[str] = frozenset()
+        self._host_inv_deps: dict[str, ScannedVarDeps] = {}
+        self._host_scanned_keys: dict[str, set[str]] = {}
+
+    def prepare_play(self, play_vars: dict) -> None:
+        self._play_var_keys = frozenset(play_vars.keys())
+        self._play_deps = _scan_var_deps(play_vars)
+
+    def get_merged_deps(self, host: str, host_vars: dict) -> ScannedVarDeps:
+        full = host_vars.get(host, {})
+        inv_keys = set(full.keys()) - self._play_var_keys
+
+        if host not in self._host_inv_deps:
+            self._host_inv_deps[host] = _scan_var_deps({k: full[k] for k in inv_keys})
+            self._host_scanned_keys[host] = inv_keys
+        else:
+            new_keys = inv_keys - self._host_scanned_keys[host]
+            if new_keys:
+                new_dep = _scan_var_deps({k: full[k] for k in new_keys})
+                old = self._host_inv_deps[host]
+                self._host_inv_deps[host] = ({**old[0], **new_dep[0]}, old[1] | new_dep[1])
+                self._host_scanned_keys[host] |= new_keys
+
+        base = self._base_deps
+        play = self._play_deps
+        host_dep = self._host_inv_deps[host]
+        merged_deps = {**base[0], **host_dep[0], **play[0]}
+        merged_nested = base[1] | host_dep[1] | play[1]
+        return (merged_deps, merged_nested)
+
+
 class PlanContext:
     def __init__(
         self,
@@ -95,6 +140,7 @@ class PlanContext:
         extra_vars: dict,
         safe_lookup_plugins: frozenset[str],
         inventory_dir: str,
+        shared_var_deps: ScannedVarDeps,
     ):
         self.host = host
         self.playbook_dir = playbook_dir
@@ -137,7 +183,7 @@ class PlanContext:
             **extra_vars,
         }
 
-        self._template_deps, self._nested_template_keys = _scan_var_deps(initial_vars)
+        self._template_deps, self._nested_template_keys = shared_var_deps
 
         initial_scope = Scope(static_vars=initial_vars)
         self._scope_stack: list[Scope] = [initial_scope]

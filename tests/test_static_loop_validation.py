@@ -1,8 +1,7 @@
 """Tests for static loop variable validation"""
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 def test_static_loop_no_warning_for_loop_var(tmp_path):
@@ -20,7 +19,7 @@ def test_static_loop_no_warning_for_loop_var(tmp_path):
         },
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -55,7 +54,7 @@ def test_runtime_loop_produces_task_with_loop(tmp_path):
         },
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -94,7 +93,7 @@ def test_nested_static_loops_no_warnings(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -143,7 +142,7 @@ def test_include_tasks_with_static_loop_no_warnings(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -178,7 +177,7 @@ def test_static_loop_with_when_clause(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -213,7 +212,7 @@ def test_mixed_static_and_runtime_vars_in_loop(tmp_path):
         },
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -250,7 +249,7 @@ def test_loop_with_static_false_when_skips_loop_evaluation(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -286,7 +285,7 @@ def test_loop_with_when_referencing_item_evaluates_loop(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -327,7 +326,7 @@ def test_loop_with_vars_referencing_item(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -364,7 +363,7 @@ def test_with_dict_vars_referencing_item(tmp_path):
         }
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -412,7 +411,7 @@ def test_runtime_var_scope_isolation_between_loops(tmp_path):
         },
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,

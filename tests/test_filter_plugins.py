@@ -1,13 +1,13 @@
 import tempfile
 from pathlib import Path
 
-from unsible.plan_context import PlanContext
+from tests.helpers import make_context
 
 
 def test_filter_plugin_loading():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -28,7 +28,7 @@ def test_filter_plugin_loading():
 def test_filter_plugin_usage():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -57,7 +57,7 @@ def test_filter_plugin_usage():
 def test_builtin_filters_still_work():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -82,7 +82,7 @@ def test_builtin_filters_still_work():
 def test_ansible_style_filter_plugin():
     test_data_dir = Path(__file__).parent / "test_data"
 
-    ctx = PlanContext(
+    ctx = make_context(
         host="testhost",
         host_vars={},
         group_vars={},
@@ -131,7 +131,7 @@ class FilterModule:
         playbook_dir = Path(tmpdir) / "playbooks" / "subdir"
         playbook_dir.mkdir(parents=True)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},

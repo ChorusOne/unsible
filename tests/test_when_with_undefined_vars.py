@@ -1,8 +1,7 @@
 """Test that tasks with when=False don't validate undefined variables in their arguments."""
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 def test_when_false_skips_undefined_var_validation(tmp_path):
@@ -32,7 +31,7 @@ def test_when_false_skips_undefined_var_validation(tmp_path):
     ]
 
     # host1 is NOT in group1 (host2 is), so when evaluates to False
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -78,7 +77,7 @@ def test_when_true_validates_undefined_vars(tmp_path):
         },
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -128,7 +127,7 @@ def test_when_runtime_validates_all_vars(tmp_path):
         },
     ]
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,

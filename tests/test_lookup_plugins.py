@@ -1,7 +1,7 @@
 import tempfile
 from pathlib import Path
 
-from unsible.plan_context import PlanContext
+from tests.helpers import make_context
 
 
 def test_lookup_plugin_basic():
@@ -17,7 +17,7 @@ class LookupModule:
 """
         (lookup_plugins_dir / "test_plugin.py").write_text(plugin_code)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -48,7 +48,7 @@ class LookupModule:
 """
         (lookup_plugins_dir / "single.py").write_text(plugin_code)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -90,7 +90,7 @@ class LookupModule:
         return ["role"]
 """)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -134,7 +134,7 @@ class LookupModule:
 """
         (lookup_plugins_dir / "cached.py").write_text(plugin_code)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -169,7 +169,7 @@ class LookupModule:
 """
         (lookup_plugins_dir / "with_vars.py").write_text(plugin_code)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -204,7 +204,7 @@ class LookupModule:
 
         warnings = []
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -240,7 +240,7 @@ class LookupModule:
         return ["denied_result"]
 """)
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},

@@ -1,14 +1,13 @@
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok, format_basic
 from unsible.modules import DebugArgs
-from unsible.plan_builder import PlanBuilder
 from unsible.task_types import BlockArgs, BlockTask
 
 
 def test_simple_block():
     tasks = [{"block": [{"debug": {"msg": "Task 1"}}, {"debug": {"msg": "Task 2"}}]}]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -38,7 +37,7 @@ def test_block_with_when():
     ]
 
     host_vars = {"localhost": {"ansible_os_family": "Ubuntu"}}
-    builder = PlanBuilder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 0
@@ -48,7 +47,7 @@ def test_block_with_static_when():
     tasks = [{"block": [{"debug": {"msg": "Task 1"}}], "when": "deploy_enabled"}]
 
     host_vars = {"localhost": {"deploy_enabled": True}}
-    builder = PlanBuilder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     block_task = plan.tasks[0]
@@ -61,7 +60,7 @@ def test_block_tasks_with_individual_when():
     tasks = [{"block": [{"debug": {"msg": "Task 1"}, "when": "check_something"}, {"debug": {"msg": "Task 2"}}]}]
 
     host_vars = {"localhost": {"check_something": True}}
-    builder = PlanBuilder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     block_task = plan.tasks[0]
@@ -88,7 +87,7 @@ def test_nested_blocks():
         }
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -132,7 +131,7 @@ def test_nested_blocks():
 def test_block_with_loop():
     tasks = [{"block": [{"debug": {"msg": "Item: {{ item }}"}}], "loop": [1, 2, 3]}]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     # Static loop is unrolled: 3 blocks
@@ -150,7 +149,7 @@ def test_block_template_resolution():
     host_vars = {"localhost": {"http_port": 8080}}
     group_vars = {"env": "production"}
 
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     block_task = plan.tasks[0]
@@ -176,7 +175,7 @@ def test_block_with_vars():
         }
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -201,7 +200,7 @@ def test_block_vars_can_reference_host_vars():
         {"block": [{"debug": {"msg": "{{ block_var }}"}}], "vars": {"block_var": "{{ base_var }}_{{ group_var }}"}}
     ]
 
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     block_task = plan.tasks[0]
@@ -216,7 +215,7 @@ def test_block_vars_scope_limited_to_block():
         {"debug": {"msg": "{{ block_var }}"}},
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Err)
@@ -233,7 +232,7 @@ def test_block_when_undefined_var_skips_validation():
         }
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)
@@ -260,7 +259,7 @@ def test_nested_block_when_undefined_var_skips_validation():
         }
     ]
 
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Ok)

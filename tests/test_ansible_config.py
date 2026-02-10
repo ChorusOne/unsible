@@ -1,12 +1,12 @@
 import tempfile
 from pathlib import Path
 
+from tests.helpers import make_context
 from unsible.ansible_config import (
     find_ansible_cfg,
     parse_ansible_cfg,
     resolve_plugin_paths,
 )
-from unsible.plan_context import PlanContext
 
 
 def test_find_ansible_cfg():
@@ -73,7 +73,7 @@ class FilterModule:
         playbook_dir = root / "playbooks"
         playbook_dir.mkdir()
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},
@@ -119,7 +119,7 @@ class FilterModule:
         playbook_dir = root / "playbooks"
         playbook_dir.mkdir()
 
-        ctx = PlanContext(
+        ctx = make_context(
             host="testhost",
             host_vars={},
             group_vars={},

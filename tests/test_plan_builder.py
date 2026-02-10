@@ -2,16 +2,15 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 @pytest.fixture
 def builder():
     host_vars = {"localhost": {"http_port": 8080, "max_clients": 200}}
     group_vars = {"domain": "example.com", "env": "production"}
-    return PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    return make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
 
 def test_eager_evaluation_of_static_vars(builder):
@@ -56,7 +55,7 @@ def test_when_clause_with_runtime_var(builder):
 def test_statically_skipped_task_registers_variable():
     host_vars = {"localhost": {"feature_enabled": False}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -79,7 +78,7 @@ def test_statically_skipped_task_registers_variable():
 def test_statically_skipped_task_register_in_complex_when():
     host_vars = {"localhost": {"feature_enabled": False}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"name": "Check file", "when": "feature_enabled", "stat": {"path": "/tmp/file"}, "register": "file_check"},
@@ -141,7 +140,7 @@ def test_when_false_skips_undefined_variable_validation():
         "group0": ["host1"],
     }
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "host1",
         host_vars,
         group_vars,
@@ -284,11 +283,11 @@ def test_multiple_hosts():
     host_vars = {}
     group_vars = {}
 
-    builder1 = PlanBuilder("host1", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder1 = make_builder("host1", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
     plan1 = build_from_dicts(builder1, tasks).value
     assert len(plan1.tasks) == 1
 
-    builder2 = PlanBuilder("host2", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder2 = make_builder("host2", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
     plan2 = build_from_dicts(builder2, tasks).value
     assert len(plan2.tasks) == 1
 
@@ -393,7 +392,7 @@ def test_template_with_undefined_variable_in_src_fails(tmp_path):
 
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "config.j2", "dest": "/etc/config"}}]
 
@@ -435,7 +434,7 @@ def test_template_with_static_variable_in_src_works(tmp_path):
 
     host_vars = {"localhost": {"app_name": "myapp", "http_port": 8080}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "{{ app_name }}.conf.j2", "dest": "/etc/app.conf"}}]
 
@@ -490,7 +489,7 @@ def test_template_file_with_optional_variables(tmp_path):
 
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "config.j2", "dest": "/etc/config"}}]
 
@@ -505,7 +504,7 @@ def test_template_file_with_required_variable_fails(tmp_path):
 
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "config.j2", "dest": "/etc/config"}}]
 
@@ -522,7 +521,7 @@ def test_template_with_when_is_defined_skips_validation(tmp_path):
 
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "config.j2", "dest": "/etc/config.yaml"}, "when": "custom_config is defined"}]
 
@@ -642,7 +641,7 @@ def test_assert_with_runtime_and_static_false_fails_plan(builder):
 def test_undefined_var_with_attribute_access_in_when():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"debug": {"msg": "hello"}, "when": 'ethernet.address | default("value")'}]
 
@@ -654,7 +653,7 @@ def test_undefined_var_with_attribute_access_in_when():
 def test_undefined_var_with_attribute_access_in_template():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"debug": {"msg": '{{ ethernet.address | default("") }}'}}]
 
@@ -667,7 +666,7 @@ def test_undefined_var_with_attribute_access_in_template():
 def test_undefined_var_with_attribute_and_is_not_defined_test():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"debug": {"msg": "hello"}, "when": "ethernet.address is not defined"}]
 
@@ -681,7 +680,7 @@ def test_undefined_var_with_attribute_and_is_not_defined_test():
 def test_undefined_var_with_attribute_and_is_defined_test():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"debug": {"msg": "hello"}, "when": "ethernet.address is defined"}]
 
@@ -693,7 +692,7 @@ def test_undefined_var_with_attribute_and_is_defined_test():
 def test_undefined_var_with_attribute_and_default_filter():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"debug": {"msg": '{{ ethernet.address | default("eth0") }}'}}]
 
@@ -707,7 +706,7 @@ def test_undefined_var_with_attribute_and_default_filter():
 def test_task_level_vars_basic():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"name": "Task with vars", "vars": {"my_var": "hello"}, "debug": {"msg": "{{ my_var }}"}}]
 
@@ -720,7 +719,7 @@ def test_task_level_vars_basic():
 def test_task_level_vars_referencing():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"vars": {"var1": "hello", "var2": "{{ var1 }}_world"}, "debug": {"msg": "{{ var2 }}"}}]
 
@@ -733,7 +732,7 @@ def test_task_level_vars_referencing():
 def test_task_level_vars_scope_isolation():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"vars": {"my_var": "task1"}, "debug": {"msg": "{{ my_var }}"}}, {"debug": {"msg": "{{ my_var }}"}}]
 
@@ -746,7 +745,7 @@ def test_task_level_vars_scope_isolation():
 def test_task_level_vars_with_host_vars():
     host_vars = {"localhost": {"host_value": "from_host"}}
     group_vars = {"group_value": "from_group"}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"vars": {"combined": "{{ host_value }}_{{ group_value }}"}, "debug": {"msg": "{{ combined }}"}}]
 
@@ -759,7 +758,7 @@ def test_task_level_vars_with_host_vars():
 def test_task_level_vars_with_loop():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"vars": {"prefix": "Item is"}, "debug": {"msg": "{{ prefix }}: {{ item }}"}, "loop": [1, 2, 3]}]
 
@@ -774,7 +773,7 @@ def test_task_level_vars_with_loop():
 def test_task_level_vars_with_when_clause():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"vars": {"should_run": True}, "debug": {"msg": "Running"}, "when": "should_run"}]
 
@@ -787,7 +786,7 @@ def test_task_level_vars_with_when_clause():
 def test_task_vars_referencing_loop_variable():
     host_vars = {"localhost": {"config_dict": {"app1": "config1", "app2": "config2"}}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -809,7 +808,7 @@ def test_task_vars_referencing_loop_variable():
 def test_loop_expression_using_task_vars():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -836,7 +835,7 @@ def test_loop_expression_using_task_vars():
 def test_task_level_vars_inside_block():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -857,7 +856,7 @@ def test_task_level_vars_inside_block():
 def test_task_level_vars_multiple_vars():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"vars": {"var1": "hello", "var2": "world", "var3": "{{ var1 }} {{ var2 }}"}, "debug": {"msg": "{{ var3 }}"}}
@@ -872,7 +871,7 @@ def test_task_level_vars_multiple_vars():
 def test_task_level_vars_with_runtime_var_reference():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "echo test", "register": "cmd_result"},
@@ -889,7 +888,7 @@ def test_task_level_vars_with_runtime_var_reference():
 def test_task_level_vars_with_set_fact_vars():
     host_vars = {"localhost": {"inventory_hostname": "server1"}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -921,7 +920,7 @@ def test_task_level_vars_with_set_fact_vars():
 def test_task_level_vars_with_set_fact_and_literal_dict():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -946,7 +945,7 @@ def test_task_level_vars_with_set_fact_using_lookup():
     test_data_dir = str(Path(__file__).parent / "test_data")
     host_vars = {"localhost": {"inventory_hostname": "server1"}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, test_data_dir, {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, test_data_dir, {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -981,7 +980,7 @@ def test_include_tasks_with_loop_and_when_referencing_item(tmp_path):
         "localhost": {"tokens_deployed": ["token1"], "tokens_to_refresh": [{"key": "token2", "value": "val2"}]}
     }
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1016,7 +1015,7 @@ def test_template_with_static_loop_in_src(tmp_path):
     (tmp_path / "templates" / "config-internal.j2").write_text("internal content")
     (tmp_path / "templates" / "config-public.j2").write_text("public content")
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1041,7 +1040,7 @@ def test_template_with_static_loop_from_inventory_var(tmp_path):
     (tmp_path / "templates" / "firewall-dmz.j2").write_text("dmz rules")
     (tmp_path / "templates" / "firewall-lan.j2").write_text("lan rules")
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "localhost", {"localhost": {"zones": ["dmz", "lan"]}}, {}, str(tmp_path), {}, False, {}, frozenset(), [], "."
     )
 
@@ -1054,7 +1053,7 @@ def test_template_with_static_loop_from_inventory_var(tmp_path):
 
 
 def test_template_with_dynamic_loop_fails(tmp_path):
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "ls", "register": "files"},
@@ -1067,7 +1066,7 @@ def test_template_with_dynamic_loop_fails(tmp_path):
 
 
 def test_template_with_mixed_static_loop_fails(tmp_path):
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"set_fact": {"facts": {"dynamic": "value"}}},
@@ -1082,7 +1081,7 @@ def test_template_with_static_loop_missing_file(tmp_path):
     (tmp_path / "templates").mkdir()
     (tmp_path / "templates" / "config-internal.j2").write_text("exists")
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "config-{{ item }}.j2", "dest": "/etc/{{ item }}"}, "loop": ["internal", "public"]}]
 
@@ -1096,7 +1095,7 @@ def test_template_with_custom_loop_var(tmp_path):
     (tmp_path / "templates" / "zone-dmz.j2").write_text("dmz")
     (tmp_path / "templates" / "zone-lan.j2").write_text("lan")
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1115,7 +1114,7 @@ def test_template_static_loop_with_complex_items(tmp_path):
     (tmp_path / "templates" / "service-web.j2").write_text("web: {{ item.port }}")
     (tmp_path / "templates" / "service-api.j2").write_text("api: {{ item.port }}")
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1129,7 +1128,7 @@ def test_template_static_loop_with_complex_items(tmp_path):
 
 
 def test_template_with_missing_file_fails(tmp_path):
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [{"template": {"src": "does-not-exist.j2", "dest": "/etc/config"}}]
 
@@ -1147,7 +1146,7 @@ def test_template_static_loop_real_world_firewalld(tmp_path):
         '<service><port protocol="tcp" port="{{ myapp.public_port }}"/></service>'
     )
 
-    builder = PlanBuilder(
+    builder = make_builder(
         "localhost",
         {"localhost": {"myapp": {"internal_port": 8080, "public_port": 8081}}},
         {},
@@ -1191,7 +1190,7 @@ def test_template_static_loop_real_world_firewalld(tmp_path):
 def test_when_list_short_circuit_with_is_defined():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "echo test", "register": "runtime_result"},
@@ -1215,7 +1214,7 @@ def test_when_list_short_circuit_with_is_defined():
 def test_when_list_short_circuit_runtime_first():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"stat": {"path": "/tmp/file"}, "register": "stat_result"},
@@ -1243,7 +1242,7 @@ def test_when_list_short_circuit_exact_user_scenario():
         }
     }
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1275,7 +1274,7 @@ def test_when_list_short_circuit_exact_user_scenario():
 def test_empty_static_loop_with_register():
     host_vars = {"localhost": {"empty_dict": {}}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1302,7 +1301,7 @@ def test_empty_static_loop_with_register():
 def test_partial_eval_and_short_circuit_false():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "uptime", "register": "runtime_result"},
@@ -1319,7 +1318,7 @@ def test_partial_eval_and_short_circuit_false():
 def test_partial_eval_or_short_circuit_true():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "uptime", "register": "runtime_result"},
@@ -1336,7 +1335,7 @@ def test_partial_eval_or_short_circuit_true():
 def test_partial_eval_is_defined_false():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"stat": {"path": "/some/file"}, "register": "file_stat"},
@@ -1353,7 +1352,7 @@ def test_partial_eval_is_defined_false():
 def test_partial_eval_nested_boolean():
     host_vars = {"localhost": {"static_true": True, "static_false": False}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "uptime", "register": "runtime_result"},
@@ -1370,7 +1369,7 @@ def test_partial_eval_nested_boolean():
 def test_partial_eval_not_operator():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "uptime", "register": "runtime_result"},
@@ -1387,7 +1386,7 @@ def test_partial_eval_not_operator():
 def test_partial_eval_not_true_short_circuits():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "uptime", "register": "runtime_result"},
@@ -1404,7 +1403,7 @@ def test_partial_eval_not_true_short_circuits():
 def test_partial_eval_real_world_key():
     host_vars = {"localhost": {}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"stat": {"path": "/some/key.pem"}, "register": "key_stat"},
@@ -1422,7 +1421,7 @@ def test_with_first_found_static_candidates(tmp_path):
     (tmp_path / "vars").mkdir()
     (tmp_path / "vars" / "default.yml").write_text("default_var: hello\n")
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1441,7 +1440,7 @@ def test_with_first_found_templated_candidates(tmp_path):
     (tmp_path / "vars" / "Debian.yml").write_text("os_var: debian_value\n")
 
     host_vars = {"localhost": {"ansible_distribution": "Debian", "ansible_os_family": "Debian"}}
-    builder = PlanBuilder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1460,7 +1459,7 @@ def test_with_first_found_templated_candidates(tmp_path):
 
 
 def test_with_first_found_none_found_fails(tmp_path):
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1479,7 +1478,7 @@ def test_with_first_found_with_custom_loop_var(tmp_path):
     (tmp_path / "vars").mkdir()
     (tmp_path / "vars" / "default.yml").write_text("my_var: value\n")
 
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -1499,7 +1498,7 @@ def test_with_first_found_in_role(tmp_path):
     (tmp_path / "roles" / "myrole" / "vars" / "default.yml").write_text("role_var: from_role\n")
 
     host_vars = {"localhost": {"ansible_distribution": "NonExistent"}}
-    builder = PlanBuilder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {

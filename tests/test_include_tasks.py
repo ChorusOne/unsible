@@ -3,9 +3,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 @pytest.fixture
@@ -23,7 +22,7 @@ def builder(temp_playbook_dir):
         }
     }
     group_vars = {"env": "production", "task_file": "common"}
-    return PlanBuilder("localhost", host_vars, group_vars, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
+    return make_builder("localhost", host_vars, group_vars, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
 
 
 def write_task_file(playbook_dir, filename, tasks):
@@ -575,7 +574,7 @@ def test_include_tasks_with_custom_loop_var_in_path(builder, temp_playbook_dir):
 def test_include_tasks_loop_with_mixed_var_path(temp_playbook_dir):
     host_vars = {"localhost": {"node_type": "primary", "service": "app1"}}
     group_vars = {}
-    builder = PlanBuilder("localhost", host_vars, group_vars, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
 
     write_task_file(temp_playbook_dir, "primary.yaml", [{"debug": {"msg": "Primary setup"}}])
 

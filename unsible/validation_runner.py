@@ -6,6 +6,7 @@ from unsible.errors import Diagnostic, Err, Ok
 from unsible.inventory import Inventory, get_merged_host_vars, match_host_pattern
 from unsible.lints import LintFn
 from unsible.plan_builder import ExecutionPlan, PlanBuilder
+from unsible.plan_context import InventoryCache
 from unsible.play import Play, parse_playbook
 from unsible.resolver import PlayResolver
 from unsible.task_def import (
@@ -118,6 +119,7 @@ def validate_play(
     play: PreparedPlay,
     dead: set[str],
     lints: list[LintFn],
+    cache: InventoryCache,
     check_mode: bool = False,
     extra_vars: dict = {},
     evaluate_branches: bool = True,
@@ -138,6 +140,7 @@ def validate_play(
             evaluate_branches=evaluate_branches,
             play_handlers=play.play_handlers,
             inventory_dir=play.inventory_dir,
+            shared_var_deps=cache.get_merged_deps(host, play.host_vars),
         )
         try:
             result = builder.build(play.parsed_tasks)

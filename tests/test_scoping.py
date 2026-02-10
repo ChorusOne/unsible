@@ -1,6 +1,5 @@
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok
-from unsible.plan_builder import PlanBuilder
 
 
 def test_set_fact_in_block_visible_after_block(tmp_path):
@@ -8,7 +7,7 @@ def test_set_fact_in_block_visible_after_block(tmp_path):
         {"block": [{"set_fact": {"inner_var": "hello"}}]},
         {"debug": {"msg": "{{ inner_var }}"}},
     ]
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok), f"Build failed: {result.error}"
     assert result.value.tasks[1].args.msg == "hello"
@@ -26,7 +25,7 @@ def test_include_vars_in_include_tasks_persists(tmp_path):
         {"include_tasks": "load_vars.yml"},
         {"debug": {"msg": "{{ my_var }}"}},
     ]
-    builder = PlanBuilder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok), f"Build failed: {result.error}"
     assert result.value.tasks[1].args.msg == "value_from_include"
@@ -37,7 +36,7 @@ def test_task_vars_still_isolated():
         {"vars": {"local_var": "scoped"}, "debug": {"msg": "{{ local_var }}"}},
         {"debug": {"msg": "{{ local_var }}"}},
     ]
-    builder = PlanBuilder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Err), "Expected build to fail due to undefined local_var"
     assert "Undefined" in str(result.error)

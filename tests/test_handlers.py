@@ -3,7 +3,7 @@ import os
 import pytest
 from yaml import Mark
 
-from tests.helpers import _mark_recursive, build_from_dicts
+from tests.helpers import _mark_recursive, build_from_dicts, make_builder
 from unsible.errors import Err, Ok
 from unsible.plan_builder import HandlerRegistry, PlanBuilder
 from unsible.task_def import (
@@ -32,7 +32,9 @@ def _make_handler_defs(handler_dicts: list[dict], source_file: str = "(test)") -
 def _builder_with_handlers(handler_dicts: list[dict], source_file: str = "(test)") -> PlanBuilder:
     handler_defs = _make_handler_defs(handler_dicts, source_file)
     host_vars = {"localhost": {"http_port": 8080}}
-    return PlanBuilder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".", play_handlers=handler_defs)
+    return make_builder(
+        "localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".", play_handlers=handler_defs
+    )
 
 
 def test_parse_handler_basic():
@@ -220,7 +222,7 @@ def test_duplicate_handler_different_file_warns():
         source_file="roles/b/handlers/main.yml",
     )
     host_vars = {"localhost": {}}
-    builder = PlanBuilder(
+    builder = make_builder(
         "localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".", play_handlers=handler1 + handler2
     )
     result = build_from_dicts(builder, [{"debug": {"msg": "hello"}}])
@@ -327,7 +329,7 @@ def test_handler_with_role():
         _raw_dict=defs[0]._raw_dict,
     )
     host_vars = {"localhost": {}}
-    builder = PlanBuilder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".", play_handlers=defs)
+    builder = make_builder("localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".", play_handlers=defs)
     result = build_from_dicts(builder, [{"debug": {"msg": "hello"}}])
     assert isinstance(result, Ok)
     assert result.value.handlers[0].role == "nginx"
@@ -371,7 +373,7 @@ def test_notify_before_role_handler_warns(tmp_path):
     )
 
     host_vars = {"localhost": {}}
-    builder = PlanBuilder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(
         builder,
         [
@@ -401,7 +403,7 @@ def test_notify_after_role_handler_no_warning(tmp_path):
     (tmp_path / "roles" / "role_b" / "handlers" / "main.yml").write_text("[]")
 
     host_vars = {"localhost": {}}
-    builder = PlanBuilder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     result = build_from_dicts(
         builder,
         [

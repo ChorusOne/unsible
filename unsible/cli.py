@@ -13,6 +13,7 @@ from unsible.errors import Err, YamlParseError, format_basic, format_github
 from unsible.fancy import format_fancy
 from unsible.inventory import load_inventory_with_limit
 from unsible.lints import get_active_lints
+from unsible.plan_context import InventoryCache
 from unsible.rule import Severity
 from unsible.task_def import BlockTaskDef, IncludeRoleDef, IncludeTasksDef, TaskDef
 from unsible.validation_runner import (
@@ -148,6 +149,7 @@ def cmd_eval(args) -> None:
         sys.exit(1)
 
     dead: set[str] = set()
+    cache = InventoryCache(inv.group_vars.get("all", {}), extra_vars)
 
     for play in plays:
         prepared = prepare_play(play, inv, extra_vars)
@@ -162,6 +164,8 @@ def cmd_eval(args) -> None:
             print(f"Play {play_name} matched 0 hosts (targeting: {host_patterns})")
             continue
 
+        cache.prepare_play(play.play.vars)
+
         if not quiet:
             print(f"  Validating {prepared.task_count} task(s) for {prepared.host_count} host(s)")
 
@@ -169,6 +173,7 @@ def cmd_eval(args) -> None:
             prepared,
             dead,
             lints=lints,
+            cache=cache,
             check_mode=args.check,
             extra_vars=extra_vars,
             evaluate_branches=not args.strict_templates,

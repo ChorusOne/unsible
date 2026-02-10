@@ -1,5 +1,4 @@
-from tests.helpers import build_from_dicts
-from unsible.plan_builder import PlanBuilder
+from tests.helpers import build_from_dicts, make_builder
 
 
 def test_set_fact_chain_in_block():
@@ -16,7 +15,7 @@ def test_set_fact_chain_in_block():
         }
     ]
 
-    builder = PlanBuilder("host1", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("host1", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -46,7 +45,7 @@ def test_set_fact_chain_in_block_via_include_tasks(tmp_path):
 
     tasks = [{"name": "Include tasks with block", "include_tasks": "included.yml"}]
 
-    builder = PlanBuilder("host1", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("host1", host_vars, group_vars, str(tmp_path), {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 1
@@ -69,7 +68,7 @@ def test_stat_nested_field_access():
         {"name": "Use nested stat field", "debug": {"msg": "File exists"}, "when": "stat_result.stat.exists"},
     ]
 
-    builder = PlanBuilder("host1", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("host1", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
     plan = build_from_dicts(builder, tasks).value
 
     assert len(plan.tasks) == 2

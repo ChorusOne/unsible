@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from unsible.plan_builder import PlanBuilder
+from tests.helpers import make_builder
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def test_lookup_template_basic(temp_dir):
     group_vars = {}
     groups = {"all": ["localhost"]}
 
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars=group_vars,
@@ -53,7 +53,7 @@ def test_lookup_template_with_inventory_vars(temp_dir):
     group_vars = {}
     groups = {"all": ["myhost"]}
 
-    builder = PlanBuilder(
+    builder = make_builder(
         host="myhost",
         host_vars=host_vars,
         group_vars=group_vars,
@@ -83,7 +83,7 @@ def test_lookup_template_in_role_templates(temp_dir):
     group_vars = {}
     groups = {"all": ["localhost"]}
 
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars=group_vars,
@@ -108,7 +108,7 @@ def test_lookup_template_not_found(temp_dir):
     group_vars = {}
     groups = {"all": ["localhost"]}
 
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars=group_vars,
@@ -139,7 +139,7 @@ def test_lookup_template_with_groups(temp_dir):
     group_vars = {}
     groups = {"all": ["localhost"], "webservers": ["web1", "web2"]}
 
-    builder = PlanBuilder(
+    builder = make_builder(
         host="localhost",
         host_vars=host_vars,
         group_vars=group_vars,

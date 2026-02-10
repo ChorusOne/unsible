@@ -1,13 +1,12 @@
 import pytest
 
-from tests.helpers import build_from_dicts
+from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok, format_basic
-from unsible.plan_builder import PlanBuilder
 
 
 @pytest.fixture
 def builder():
-    return PlanBuilder(
+    return make_builder(
         host="localhost",
         host_vars={},
         group_vars={},
@@ -101,7 +100,7 @@ def test_set_fact_with_filters(builder):
 
 
 def test_set_fact_with_host_vars(builder):
-    builder_with_vars = PlanBuilder(
+    builder_with_vars = make_builder(
         host="localhost",
         host_vars={"localhost": {"env": "prod"}},
         group_vars={},
@@ -182,7 +181,7 @@ def test_static_rejectattr_selectattr_without_list(builder):
         "group_names": ["group1"],
     }
 
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {
@@ -216,7 +215,7 @@ def test_runtime_rejectattr_selectattr_stays_template(builder):
     host_vars = {}
     group_vars = {"group_names": ["group1"]}
 
-    builder = PlanBuilder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
 
     tasks = [
         {"command": "cat tokens.json", "register": "tokens_output"},
