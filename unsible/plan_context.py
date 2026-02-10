@@ -171,11 +171,19 @@ class PlanContext:
 
         new_static = parent.static_vars.copy()
         changed_var_names = set()
-        self._invalidate_caches()
+        context_changed = False
         if vars:
             new_static.update(vars)
             changed_var_names = set(vars.keys())
             self._mark_vars_mutated(changed_var_names)
+            context_changed = True
+
+        effective_role = role if role is not None else parent.role
+        if effective_role != parent.role:
+            context_changed = True
+
+        if context_changed:
+            self._invalidate_caches()
 
         runtime_vars_list = []
         if runtime_vars:
@@ -187,7 +195,7 @@ class PlanContext:
             static_vars=new_static,
             runtime_vars=runtime_vars_list,
             changed_var_names=changed_var_names,
-            role=role if role is not None else parent.role,
+            role=effective_role,
             source_file=source_file if source_file is not None else parent.source_file,
         )
         self._scope_stack.append(new_scope)
@@ -196,11 +204,15 @@ class PlanContext:
         if len(self._scope_stack) <= 1:
             raise RuntimeError("Cannot pop the root scope")
         scope = self._scope_stack.pop()
-        self._invalidate_caches()
         for var_name in scope.runtime_vars:
             self._runtime_var_registry.pop(var_name, None)
+        context_changed = bool(scope.changed_var_names)
         if scope.changed_var_names:
             self._mark_vars_mutated(scope.changed_var_names)
+        if not context_changed and scope.role != self._scope_stack[-1].role:
+            context_changed = True
+        if context_changed:
+            self._invalidate_caches()
 
     @contextmanager
     def scoped(
