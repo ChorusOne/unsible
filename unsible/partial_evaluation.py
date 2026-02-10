@@ -333,7 +333,7 @@ class AnalyzedValue:
         optional_vars = _find_all_optional_vars(self.analysis.ast, context, evaluate_branches)
 
         required_vars = self.analysis.all_vars - optional_vars
-        undefined_vars = required_vars - available_vars
+        undefined_vars = required_vars - context.keys() - available_vars
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             msg = f"Undefined variables: {sorted(undefined_vars)}"
@@ -355,7 +355,6 @@ class AnalyzedValue:
         jinja_context: dict[str, Any],
         runtime_var_names: set[str],
         runtime_var_registry: dict[str, RegisteredVar],
-        available_vars: set[str],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
@@ -367,7 +366,7 @@ class AnalyzedValue:
         optional_vars = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
 
         required_vars = self.analysis.all_vars - optional_vars
-        undefined_vars = required_vars - available_vars
+        undefined_vars = required_vars - jinja_context.keys() - runtime_var_names
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             msg = f"Undefined variables: {sorted(undefined_vars)}"
@@ -430,7 +429,6 @@ class AnalyzedCondition:
         jinja_context: dict[str, Any],
         runtime_var_names: set[str],
         runtime_var_registry: dict[str, RegisteredVar],
-        available_vars: set[str],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
@@ -440,7 +438,7 @@ class AnalyzedCondition:
 
         optional_vars = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
         required_vars = self.analysis.all_vars - optional_vars
-        undefined_vars = required_vars - available_vars
+        undefined_vars = required_vars - jinja_context.keys() - runtime_var_names
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             return (
@@ -566,7 +564,6 @@ def _evaluate_leaves(
     jinja_context: dict[str, Any],
     runtime_var_names: set[str],
     runtime_var_registry: dict[str, RegisteredVar],
-    available_vars: set[str],
     evaluate_branches: bool,
     safe_lookup_names: frozenset[str] = frozenset(),
 ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
@@ -580,7 +577,6 @@ def _evaluate_leaves(
             jinja_context,
             runtime_var_names,
             runtime_var_registry,
-            available_vars,
             evaluate_branches,
             safe_lookup_names,
         )
@@ -642,7 +638,6 @@ class AnalyzedStructure(Generic[RawT]):
         jinja_context: dict[str, Any],
         runtime_var_names: set[str],
         runtime_var_registry: dict[str, RegisteredVar],
-        available_vars: set[str],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
@@ -653,7 +648,6 @@ class AnalyzedStructure(Generic[RawT]):
             jinja_context,
             runtime_var_names,
             runtime_var_registry,
-            available_vars,
             evaluate_branches,
             safe_lookup_names,
         )
@@ -932,17 +926,6 @@ def _try_evaluate_condition_node(test_node, context: dict, jinja_env: Environmen
     return bool(result)
 
 
-def _build_available_vars(
-    jinja_context: dict[str, Any],
-    runtime_var_names: set[str],
-    role: str | None,
-) -> set[str]:
-    available = set(jinja_context.keys()) | runtime_var_names
-    if role:
-        available.add("role_path")
-    return available
-
-
 class PartialEvaluator:
     def __init__(
         self, jinja_env: Environment, evaluate_branches: bool, safe_lookup_names: frozenset[str] = frozenset()
@@ -972,8 +955,6 @@ class PartialEvaluator:
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
-        available_vars = _build_available_vars(jinja_context, runtime_var_names, role)
-
         if isinstance(value, (int, float, type(None))) or value is True or value is False:
             return Static(value), [], None
 
@@ -983,7 +964,6 @@ class PartialEvaluator:
                 jinja_context,
                 runtime_var_names,
                 runtime_var_registry,
-                available_vars,
                 self.evaluate_branches,
                 self.safe_lookup_names,
             )
@@ -994,7 +974,6 @@ class PartialEvaluator:
                 jinja_context,
                 runtime_var_names,
                 runtime_var_registry,
-                available_vars,
                 self.evaluate_branches,
                 self.safe_lookup_names,
             )
@@ -1009,8 +988,6 @@ class PartialEvaluator:
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
-        available_vars = _build_available_vars(jinja_context, runtime_var_names, role)
-
         assert not isinstance(when_clause, MarkedInt)
         if when_clause is True:
             return Static(True), [], None
@@ -1023,7 +1000,6 @@ class PartialEvaluator:
                 jinja_context,
                 runtime_var_names,
                 runtime_var_registry,
-                available_vars,
                 self.evaluate_branches,
                 self.safe_lookup_names,
             )
@@ -1058,8 +1034,6 @@ class PartialEvaluator:
         runtime_var_names: set[str],
         role: str | None = None,
     ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
-        available_vars = _build_available_vars(jinja_context, runtime_var_names, role)
-
-        warnings, error = analyzed.validate_only(available_vars, {}, jinja_context, self.evaluate_branches)
+        warnings, error = analyzed.validate_only(runtime_var_names, {}, jinja_context, self.evaluate_branches)
 
         return warnings, error
