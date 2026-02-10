@@ -313,6 +313,7 @@ class AnalyzedValue:
     is_expression: bool
 
     @staticmethod
+    @functools.cache
     def from_string(raw: MarkedStr | str, is_expression: bool = False) -> "AnalyzedValue":
         analysis = analyze_template(raw, is_expression)
         return AnalyzedValue(raw=raw, analysis=analysis, is_expression=is_expression)
