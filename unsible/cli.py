@@ -103,7 +103,7 @@ def cmd_eval(args) -> None:
     config = load_user_config(args)
     lints = get_active_lints(config.disabled_lints)
     formatter = _select_formatter(args.format)
-    in_ci = args.format == "github"
+    quiet = args.quiet
 
     plays, warns = parse_and_lint_playbooks(args.playbook, lints, config, formatter)
 
@@ -140,17 +140,17 @@ def cmd_eval(args) -> None:
     for play in plays:
         prepared = prepare_play(play, inv, extra_vars)
 
-        play_desc = f"{play.play_idx + 1}/{play.total_plays}: {play.play.name or '(unnamed)'}"
-        if not in_ci:
+        play_name = f"{play.play.name or '(unnamed)'}"
+        play_desc = f"{play.play_idx + 1}/{play.total_plays}: {play_name}"
+        if not quiet:
             print(f"\nPlay {play_desc}")
 
         if not prepared:
             host_patterns = ", ".join(str(h) for h in play.play.hosts)
-            if not in_ci:
-                print(f"  Matched 0 hosts (targeting: {host_patterns})")
+            print(f"Play {play_name} matched 0 hosts (targeting: {host_patterns})")
             continue
 
-        if not in_ci:
+        if not quiet:
             print(f"  Validating {prepared.task_count} task(s) for {prepared.host_count} host(s)")
 
         for validation in validate_play(
@@ -187,7 +187,7 @@ def cmd_eval(args) -> None:
                         if w.rule is not builtin_rules.NOT_IMPLEMENTED:
                             print(formatter(w, validation.host))
 
-    if not in_ci:
+    if not quiet:
         print(f"\n{'=' * 60}")
         print(f"Summary: {success_count} succeeded, {failure_count} failed")
         print("=" * 60)
@@ -231,6 +231,7 @@ def main() -> None:
         default=[],
         help="Load additional variables from YAML file (can be specified multiple times)",
     )
+    eval_parser.add_argument("-q", "--quiet", action="store_true", default=False, help="Remove non-actionable output")
     eval_parser.add_argument("-l", "--limit", help="Limit to specific host or group pattern")
     eval_parser.add_argument("-C", "--check", action="store_true", default=False, help="Run with check_mode=True")
     eval_parser.add_argument(
