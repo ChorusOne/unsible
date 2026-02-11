@@ -1,10 +1,14 @@
+from pathlib import Path
+
 from tests.helpers import _mark_recursive
 from unsible.lints import ALL_LINTS, lint_task
 from unsible.lints.key_order import check as check_key_order
 from unsible.lints.no_jinja_when import check as check_no_jinja_when
+from unsible.lints.no_vars_access import RULE as NO_VARS_ACCESS_RULE
+from unsible.lints.no_vars_access import check as check_no_vars_access
 from unsible.lints.risky_file_permissions import check as check_risky_file_permissions
 from unsible.lints.risky_octal import check as check_risky_octal
-from unsible.marked_yaml import MarkedStr
+from unsible.marked_yaml import MarkedStr, load_yaml_file
 from unsible.resolver import PlayResolver
 from unsible.task_def import parse_task_def, parse_tasks
 
@@ -13,6 +17,17 @@ def _parse(raw: dict):
     raw = _mark_recursive(raw)
     raw.setdefault(MarkedStr("_source_file", None), "(test)")
     return parse_task_def(raw)
+
+
+def _parse_and_resolve(task_file: Path, playbook_dir: str | None = None, lints=None):
+    if playbook_dir is None:
+        playbook_dir = str(task_file.parent)
+    task_dicts = load_yaml_file(task_file)
+    source = str(task_file)
+    task_defs = parse_tasks(task_dicts, source)
+    resolver = PlayResolver(playbook_dir, [], lints or [])
+    resolved, diagnostics = resolver.resolve(task_defs)
+    return resolved, diagnostics
 
 
 def test_no_jinja_when_warns_on_wrapped_string():
@@ -176,3 +191,113 @@ def test_multiple_lints_from_parse_tasks():
     messages = [w.message for w in diagnostics]
     assert any("'name' should be the first key" in m for m in messages)
     assert any("645" in m for m in messages)
+
+
+def test_no_vars_access_warns_dot_notation(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ vars.my_var }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    assert "vars.my_var" in warnings[0].message
+    assert len(warnings[0].labels) == 1
+    assert "here" in warnings[0].labels[0].text
+
+
+def test_no_vars_access_warns_bracket_notation(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ vars[\"my_var\"] }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    assert "vars.my_var" in warnings[0].message
+    assert len(warnings[0].labels) == 1
+
+
+def test_no_vars_access_no_warn_direct_variable(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ my_var }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert warnings == []
+
+
+def test_no_vars_access_no_warn_no_templates(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: hello\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert warnings == []
+
+
+def test_no_vars_access_warns_nested_access(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ vars.config.db_host }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    assert "vars.config.db_host" in warnings[0].message
+
+
+def test_no_vars_access_multiple_args(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- copy:\n    src: '{{ vars.src_path }}'\n    dest: '{{ vars.dest_path }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    assert "vars.dest_path" in warnings[0].message
+    assert "vars.src_path" in warnings[0].message
+    assert len(warnings[0].labels) == 2
+
+
+def test_no_vars_access_label_points_to_correct_column(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- user:\n    name: '{{ vars[\"USR_mev\"] }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    label = warnings[0].labels[0]
+    source_line = task_file.read_text().splitlines()[label.line]
+    highlighted = source_line[label.col : label.end_col]
+    assert highlighted == 'vars["USR_mev"]'
+
+
+def test_no_vars_access_in_template(tmp_path):
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    template_file = templates_dir / "test.j2"
+    template_file.write_text("server {{ vars.hostname }}:{{ vars.port }}\n")
+
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- template:\n    src: test.j2\n    dest: /etc/test.conf\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    assert warnings[0].location.source_file == str(template_file)
+    assert "vars.hostname" in warnings[0].message
+    assert len(warnings[0].labels) >= 1
+
+
+def test_no_vars_access_template_label_column(tmp_path):
+    templates_dir = tmp_path / "templates"
+    templates_dir.mkdir()
+    template_file = templates_dir / "test.j2"
+    template_file.write_text("prefix {{ vars.asd }} suffix\n")
+
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- template:\n    src: test.j2\n    dest: /etc/test.conf\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert len(warnings) == 1
+    label = warnings[0].labels[0]
+    template_line = template_file.read_text().splitlines()[label.line]
+    highlighted = template_line[label.col : label.end_col]
+    assert highlighted == "vars.asd"
+
+
+def test_no_vars_access_via_resolver(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ vars.my_var }}'\n")
+    _, diagnostics = _parse_and_resolve(task_file, lints=[check_no_vars_access])
+    matching = [d for d in diagnostics if d.rule == NO_VARS_ACCESS_RULE]
+    assert len(matching) == 1
