@@ -436,8 +436,8 @@ class AnalyzedValue:
     def compiled_template(self) -> Any:
         return _get_compiled_template(self.raw, self.is_expression)
 
+    # Don't cache this, or the mark is lost
     @staticmethod
-    @functools.cache
     def from_string(raw: MarkedStr | str, is_expression: bool = False) -> "AnalyzedValue":
         analysis = analyze_template(raw, is_expression)
         return AnalyzedValue(raw=raw, analysis=analysis, is_expression=is_expression)
