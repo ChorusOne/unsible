@@ -484,9 +484,9 @@ class PlanContext:
             return value
         if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
             return value
-        if analyzed.analysis.compiled_expression is not None:
-            return _eval_compiled_expression(self.jinja_env, analyzed.analysis.compiled_expression, context)
-        return _render_compiled_template(self.jinja_env, analyzed.analysis.compiled_template, context)
+        if analyzed.compiled_expression is not None:
+            return _eval_compiled_expression(self.jinja_env, analyzed.compiled_expression, context)
+        return _render_compiled_template(self.jinja_env, analyzed.compiled_template, context)
 
     def _render_template_str(self, template: str, context: dict) -> str:
         return _render_template(self.jinja_env, template, context)
@@ -503,7 +503,7 @@ class PlanContext:
             if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
                 return value
 
-            return _render_compiled_template(self.jinja_env, analyzed.analysis.compiled_template, context)
+            return _render_compiled_template(self.jinja_env, analyzed.compiled_template, context)
 
         elif isinstance(value, dict):
             dict_changed = False

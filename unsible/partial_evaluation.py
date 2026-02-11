@@ -1,7 +1,7 @@
 import copy
 import functools
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Generic, TypeAlias, TypeVar
 
 from jinja2 import Environment, meta, nodes
@@ -67,7 +67,7 @@ def _render_template(env: Environment, template_str: str, context: dict) -> str:
     analysis = analyze_template(template_str)
     if not analysis.has_templates:
         return template_str
-    return _render_compiled_template(env, analysis.compiled_template, context)
+    return _render_compiled_template(env, _get_compiled_template(template_str), context)
 
 
 def _render_compiled_template(env: Environment, code: Any, context: dict) -> str:
@@ -121,12 +121,7 @@ def analyze_template(template: str, is_expression: bool = False) -> "TemplateAna
     all_vars = undeclared - set_vars - _ENV_GLOBALS
     var_accesses = _extract_accesses_from_ast(ast, set_vars)
 
-    expr_node = _extract_expr_node_from_template_ast(ast)
     lookup_names = _find_lookup_names(ast)
-
-    # FIXME: make compilation lazy or avoid it in lint mode
-    compiled_template = JINJA_ENV.compile(ast)
-    compiled_expression = _compile_expr_node(expr_node) if expr_node is not None else None
 
     return TemplateAnalysis(
         ast=ast,
@@ -134,10 +129,27 @@ def analyze_template(template: str, is_expression: bool = False) -> "TemplateAna
         set_vars=frozenset(set_vars),
         var_accesses=var_accesses,
         has_templates=True,
-        compiled_template=compiled_template,
-        compiled_expression=compiled_expression,
         lookup_names=lookup_names,
     )
+
+
+@functools.cache
+def _get_compiled_template(template: str, is_expression: bool = False) -> Any:
+    analysis = analyze_template(template, is_expression)
+    if not analysis.has_templates:
+        return None
+    return JINJA_ENV.compile(analysis.ast)
+
+
+@functools.cache
+def _get_compiled_expression(template: str, is_expression: bool = False) -> Any:
+    analysis = analyze_template(template, is_expression)
+    if not analysis.has_templates:
+        return None
+    expr_node = _extract_expr_node_from_template_ast(analysis.ast)
+    if expr_node is None:
+        return None
+    return _compile_expr_node(expr_node)
 
 
 @functools.cache
@@ -258,8 +270,6 @@ class TemplateAnalysis:
     set_vars: frozenset[str]
     var_accesses: tuple[tuple[str, tuple[str, ...]], ...]
     has_templates: bool
-    compiled_template: Any = field(default=None, repr=False)
-    compiled_expression: Any = field(default=None, repr=False)
     lookup_names: frozenset[str] = frozenset()
 
     def uses_runtime_vars(self, runtime_names: frozenset[str]) -> bool:
@@ -372,6 +382,14 @@ class AnalyzedValue:
     analysis: TemplateAnalysis
     is_expression: bool
 
+    @property
+    def compiled_expression(self) -> Any:
+        return _get_compiled_expression(self.raw, self.is_expression)
+
+    @property
+    def compiled_template(self) -> Any:
+        return _get_compiled_template(self.raw, self.is_expression)
+
     @staticmethod
     @functools.cache
     def from_string(raw: MarkedStr | str, is_expression: bool = False) -> "AnalyzedValue":
@@ -416,10 +434,9 @@ class AnalyzedValue:
         if self.analysis.uses_runtime_lookups(safe_lookup_names):
             return RuntimeDependent(), warnings, None
 
-        compiled_expr = self.analysis.compiled_expression
-        if compiled_expr is not None:
+        if self.compiled_expression is not None:
             try:
-                result = _eval_compiled_expression(jinja_env, compiled_expr, jinja_context)
+                result = _eval_compiled_expression(jinja_env, self.compiled_expression, jinja_context)
             except (TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
@@ -428,7 +445,7 @@ class AnalyzedValue:
             return Static(result), warnings, None
 
         try:
-            rendered = _render_compiled_template(jinja_env, self.analysis.compiled_template, jinja_context)
+            rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
         except (TypeError, ValueError, AttributeError, KeyError) as e:
             error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
             return Static(None), warnings, error
@@ -442,6 +459,10 @@ class AnalyzedCondition:
     raw: MarkedStr
     analysis: TemplateAnalysis
     ast_root: nodes.Node | None
+
+    @property
+    def compiled_expression(self) -> Any:
+        return _get_compiled_expression(self.raw, True)
 
     @staticmethod
     def from_string(raw: MarkedStr) -> "AnalyzedCondition":
@@ -482,7 +503,7 @@ class AnalyzedCondition:
         has_runtime_lookups = self.analysis.uses_runtime_lookups(safe_lookup_names)
 
         if not has_runtime_vars and not has_runtime_lookups:
-            compiled_expr = self.analysis.compiled_expression
+            compiled_expr = self.compiled_expression
             assert compiled_expr is not None, f"Failed to compile expression: {self.raw}"
             result = _eval_compiled_expression(jinja_env, compiled_expr, jinja_context)
             bool_val = _result_to_bool(result)
