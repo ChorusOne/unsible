@@ -186,8 +186,19 @@ def _iter_access_nodes(ast):
             yield node
 
 
-def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
-    accesses: list[tuple[str, tuple[str, ...]]] = []
+@dataclass(frozen=True, slots=True)
+class VarAccess:
+    var_name: str
+    fields: tuple[str, ...]
+    lineno: int
+
+    @property
+    def key(self) -> tuple[str, tuple[str, ...]]:
+        return (self.var_name, self.fields)
+
+
+def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[VarAccess, ...]:
+    accesses: list[VarAccess] = []
 
     for node in _iter_access_nodes(ast):
         if isinstance(node, nodes.Getattr):
@@ -212,7 +223,7 @@ def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[tuple[str
             fields = tuple(parts[1:])
 
             if var_name not in set_vars:
-                accesses.append((var_name, fields))
+                accesses.append(VarAccess(var_name, fields, node.lineno))
 
     return tuple(accesses)
 
@@ -285,7 +296,7 @@ class TemplateAnalysis:
     ast: Any
     all_vars: frozenset[str]
     set_vars: frozenset[str]
-    var_accesses: tuple[tuple[str, tuple[str, ...]], ...]
+    var_accesses: tuple[VarAccess, ...]
     has_templates: bool
     lookup_names: frozenset[str] = frozenset()
 
@@ -297,10 +308,10 @@ class TemplateAnalysis:
 
     def get_var_accesses_dict(self) -> dict[str, list[str]]:
         result: dict[str, list[str]] = {}
-        for var_name, fields in self.var_accesses:
-            if var_name not in result:
-                result[var_name] = []
-            result[var_name].extend(fields)
+        for access in self.var_accesses:
+            if access.var_name not in result:
+                result[access.var_name] = []
+            result[access.var_name].extend(access.fields)
         return result
 
 
@@ -334,12 +345,21 @@ class RegisteredVar:
     var_name: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class RawDiagnostic:
     message: str
     rule: Rule
-    undefined_vars: frozenset[str] | None = None
-    invalid_field_access: str | None = None
+
+
+@dataclass(frozen=True)
+class UndefinedVarDiagnostic(RawDiagnostic):
+    vars: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class InvalidFieldDiagnostic(RawDiagnostic):
+    chain: tuple[str, ...] = ()
+    lineno: int = 0
 
 
 def _validate_template_vars(
@@ -357,7 +377,7 @@ def _validate_template_vars(
     if undefined_vars:
         fvars = frozenset(undefined_vars)
         msg = f"{undefined_msg}: {sorted(undefined_vars)}"
-        return [], RawDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
+        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
 
     return _validate_accesses(analysis, optional_vars, context, runtime_var_registry)
 
@@ -371,22 +391,22 @@ def _validate_accesses(
     warnings: list[RawDiagnostic] = []
     unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
 
-    for var_name, fields in analysis.var_accesses:
-        if var_name in optional_vars:
+    for access in analysis.var_accesses:
+        if access.var_name in optional_vars:
             continue
 
         error: RawDiagnostic | None = None
-        if var_name in runtime_var_registry:
-            reg_var = runtime_var_registry[var_name]
-            field_warnings, error = _validate_field_access(reg_var, list(fields))
+        if access.var_name in runtime_var_registry:
+            reg_var = runtime_var_registry[access.var_name]
+            field_warnings, error = _validate_field_access(reg_var, list(access.fields), access.lineno)
             warnings.extend(field_warnings)
-        elif var_name in context:
-            error = _validate_static_field_access(var_name, fields, context)
+        elif access.var_name in context:
+            error = _validate_static_field_access(access.var_name, access.fields, context, access.lineno)
 
         if error:
             if unreachable is None:
                 unreachable = _find_unreachable_accesses(analysis.ast, context)
-            if (var_name, fields) in unreachable:
+            if access.key in unreachable:
                 continue
             return warnings, error
 
@@ -744,6 +764,10 @@ def _has_access_nodes(ast) -> bool:
     return any(_has_access_nodes(child) for child in ast.iter_child_nodes())
 
 
+def _access_keys(ast) -> set[tuple[str, tuple[str, ...]]]:
+    return {a.key for a in _extract_accesses_from_ast(ast, frozenset())}
+
+
 def _find_unreachable_accesses(ast, context: dict) -> frozenset[tuple[str, tuple[str, ...]]]:
     if not _has_short_circuit_nodes(ast):
         return frozenset()
@@ -757,7 +781,7 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out)
         if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is False:
-            out.update(_extract_accesses_from_ast(node.right, frozenset()))
+            out.update(_access_keys(node.right))
             return
         if _has_short_circuit_nodes(node.right):
             _collect_unreachable(node.right, context, out)
@@ -766,7 +790,7 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out)
         if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is True:
-            out.update(_extract_accesses_from_ast(node.right, frozenset()))
+            out.update(_access_keys(node.right))
             return
         if _has_short_circuit_nodes(node.right):
             _collect_unreachable(node.right, context, out)
@@ -777,12 +801,12 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
             _collect_unreachable(node.test, context, out)
         if result is False:
             if _has_access_nodes(node.expr1):
-                out.update(_extract_accesses_from_ast(node.expr1, frozenset()))
+                out.update(_access_keys(node.expr1))
             if node.expr2 is not None and _has_short_circuit_nodes(node.expr2):
                 _collect_unreachable(node.expr2, context, out)
         elif result is True:
             if _has_access_nodes(node.expr2):
-                out.update(_extract_accesses_from_ast(node.expr2, frozenset()))
+                out.update(_access_keys(node.expr2))
             if _has_short_circuit_nodes(node.expr1):
                 _collect_unreachable(node.expr1, context, out)
         else:
@@ -804,7 +828,7 @@ def _mark_or_recurse(body: list, context: dict, unreachable: bool, out: set[tupl
     for body_node in body:
         if unreachable:
             if _has_access_nodes(body_node):
-                out.update(_extract_accesses_from_ast(body_node, frozenset()))
+                out.update(_access_keys(body_node))
         elif _has_short_circuit_nodes(body_node):
             _collect_unreachable(body_node, context, out)
 
@@ -835,8 +859,8 @@ _LIST_METHODS = frozenset(
 
 
 def _validate_static_field_access(
-    var_name: str, fields: tuple[str, ...], context: dict[str, Any]
-) -> RawDiagnostic | None:
+    var_name: str, fields: tuple[str, ...], context: dict[str, Any], lineno: int
+) -> InvalidFieldDiagnostic | None:
     if not fields:
         return None
 
@@ -852,19 +876,20 @@ def _validate_static_field_access(
             if field in _DICT_METHODS:
                 return None
             if field not in current:
-                all_fields = ".".join([var_name] + list(fields[: i + 1]))
+                chain = (var_name,) + fields[: i + 1]
                 available = sorted(current.keys()) if current else []
                 msg = (
-                    f"Invalid field access: {all_fields}. Field '{field}' does not exist. Available fields: {available}"
+                    f"Invalid field access: {'.'.join(chain)}. "
+                    f"Field '{field}' does not exist. Available fields: {available}"
                 )
-                return RawDiagnostic(msg, builtin_rules.INVALID_TASK, invalid_field_access=all_fields)
+                return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain, lineno)
             current = current[field]
         elif isinstance(current, list):
             if field in _LIST_METHODS:
                 return None
-            all_fields = ".".join([var_name] + list(fields[: i + 1]))
-            msg = f"Invalid field access: {all_fields}. Cannot access field '{field}' on a list"
-            return RawDiagnostic(msg, builtin_rules.INVALID_TASK, invalid_field_access=all_fields)
+            chain = (var_name,) + fields[: i + 1]
+            msg = f"Invalid field access: {'.'.join(chain)}. Cannot access field '{field}' on a list"
+            return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain, lineno)
         else:
             return None
 
@@ -872,8 +897,8 @@ def _validate_static_field_access(
 
 
 def _validate_field_access(
-    reg_var: RegisteredVar, fields: list[str]
-) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
+    reg_var: RegisteredVar, fields: list[str], lineno: int
+) -> tuple[list[RawDiagnostic], InvalidFieldDiagnostic | None]:
     warnings: list[RawDiagnostic] = []
 
     if reg_var.module is None:
@@ -898,9 +923,11 @@ def _validate_field_access(
     first_field = fields[0]
 
     if first_field not in allowed_fields:
-        all_fields = ".".join([reg_var.var_name] + fields)
-        msg = f"Invalid field access: {all_fields}. Module '{reg_var.module}' only returns: {sorted(allowed_fields)}"
-        return warnings, RawDiagnostic(msg, builtin_rules.INVALID_TASK, invalid_field_access=all_fields)
+        chain = (reg_var.var_name,) + tuple(fields)
+        msg = (
+            f"Invalid field access: {'.'.join(chain)}. Module '{reg_var.module}' only returns: {sorted(allowed_fields)}"
+        )
+        return warnings, InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain, lineno)
     return warnings, None
 
 

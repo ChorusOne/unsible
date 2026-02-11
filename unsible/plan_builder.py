@@ -1,4 +1,3 @@
-import re
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -25,6 +24,7 @@ from unsible.partial_evaluation import (
     AnalyzedStructure,
     AnalyzedValue,
     EvalResult,
+    InvalidFieldDiagnostic,
     PartialEvaluator,
     RawDiagnostic,
     RuntimeDependent,
@@ -32,6 +32,7 @@ from unsible.partial_evaluation import (
     StaticLoop,
     TemplateInput,
     TemplateListLoop,
+    UndefinedVarDiagnostic,
     is_static_value,
 )
 from unsible.plan_context import PlanContext, ScannedVarDeps
@@ -63,38 +64,41 @@ def _is_identifier_char(c: str) -> bool:
     return c.isalnum() or c == "_"
 
 
-def _build_field_access_pattern(field_access: str) -> re.Pattern[str]:
-    parts = field_access.split(".")
-    pattern = re.escape(parts[0])
-    for part in parts[1:]:
-        escaped = re.escape(part)
-        pattern += rf'(?:\.{escaped}|\["{escaped}"\]|\[\'{escaped}\'\])'
-    return re.compile(pattern)
+def _scan_access_chain(line: str, start: int, num_fields: int) -> int:
+    end = start
+    for _ in range(num_fields):
+        if end >= len(line):
+            break
+        if line[end] == ".":
+            end += 1
+            while end < len(line) and _is_identifier_char(line[end]):
+                end += 1
+        elif line[end] == "[":
+            close = line.find("]", end)
+            if close == -1:
+                break
+            end = close + 1
+        else:
+            break
+    return end
 
 
-def _find_field_access_labels(
-    lines: tuple[str, ...] | list[str],
-    line_offset: int,
-    field_access: str,
-) -> tuple[Label, ...]:
-    pattern = _build_field_access_pattern(field_access)
-    labels: list[Label] = []
-    for i, line in enumerate(lines):
-        abs_line = line_offset + i
-        for m in pattern.finditer(line):
-            pos = m.start()
-            end = m.end()
-            if (pos > 0 and _is_identifier_char(line[pos - 1])) or (end < len(line) and _is_identifier_char(line[end])):
-                continue
-            labels.append(
-                Label(
-                    line=abs_line,
-                    col=pos,
-                    end_col=end,
-                    text="invalid field access",
-                )
-            )
-    return tuple(labels)
+def _find_field_access_label(line: str, lineno: int, chain: tuple[str, ...]) -> Label | None:
+    root = chain[0]
+    num_fields = len(chain) - 1
+    col = 0
+    while True:
+        pos = line.find(root, col)
+        if pos == -1:
+            return None
+        root_end = pos + len(root)
+        if (pos > 0 and _is_identifier_char(line[pos - 1])) or (
+            root_end < len(line) and _is_identifier_char(line[root_end])
+        ):
+            col = root_end
+            continue
+        end = _scan_access_chain(line, root_end, num_fields)
+        return Label(line=lineno, col=pos, end_col=end, text="invalid field access")
 
 
 def _find_var_labels(
@@ -1038,11 +1042,11 @@ class PlanBuilder:
         task_def: TaskDef | HandlerTaskDef,
         restrict_to_lines: frozenset[int] | None = None,
     ) -> PlanError:
-        if not error.undefined_vars:
+        if not isinstance(error, UndefinedVarDiagnostic):
             return PlanError.from_task_def(error.message, task_def)
 
         source_lines = task_def._raw_dict.source_lines
-        labels = _find_var_labels(source_lines, task_def._raw_dict.mark.line, error.undefined_vars, restrict_to_lines)
+        labels = _find_var_labels(source_lines, task_def._raw_dict.mark.line, error.vars, restrict_to_lines)
         if not labels:
             return PlanError.from_task_def(error.message, task_def)
 
@@ -1100,17 +1104,16 @@ class PlanBuilder:
             self.warn(warning.message, warning.rule, task_def)
 
         if error:
-            if not error.undefined_vars and not error.invalid_field_access:
-                return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
-
             j2_text = source_path.read_text()
+            j2_lines = j2_text.splitlines()
 
-            if error.undefined_vars:
-                labels = _find_var_labels(j2_text.splitlines(), 0, error.undefined_vars)
-            elif error.invalid_field_access:
-                labels = _find_field_access_labels(j2_text.splitlines(), 0, error.invalid_field_access)
+            if isinstance(error, UndefinedVarDiagnostic):
+                labels = _find_var_labels(j2_lines, 0, error.vars)
+            elif isinstance(error, InvalidFieldDiagnostic):
+                label = _find_field_access_label(j2_lines[error.lineno - 1], error.lineno - 1, error.chain)
+                labels = (label,) if label else ()
             else:
-                labels = ()
+                return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
 
             if not labels:
                 return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
