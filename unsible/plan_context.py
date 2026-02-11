@@ -154,10 +154,12 @@ class PlanContext:
         resolved_host_vars = host_vars.get(host, {})
 
         self.jinja_env = Environment(undefined=AnsibleUndefined)
-        self.jinja_env.globals["lookup"] = self._make_lookup_function()
-        self.jinja_env.globals["query"] = self._make_query_function()
-        self.jinja_env.globals["q"] = self._make_query_function()
-        self.jinja_env.globals["omit"] = UnsibleOmit()
+        self._jinja_globals = {
+            "lookup": self._make_lookup_function(),
+            "query": self._make_query_function(),
+            "q": self._make_query_function(),
+            "omit": UnsibleOmit(),
+        }
         register_ansible_filters(self.jinja_env)
         self._load_filter_plugins()
 
@@ -374,6 +376,7 @@ class PlanContext:
 
         static = self.static_vars
         context_data = {
+            **self._jinja_globals,
             **static,
             "inventory_hostname": self.host,
             "inventory_hostname_short": self.host,

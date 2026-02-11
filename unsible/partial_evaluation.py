@@ -58,7 +58,7 @@ def _parse_template(template: str):
 
 def _eval_compiled_expression(env: Environment, code: Any, context: dict) -> Any:
     template = env.template_class.from_code(env, code, env.globals, None)
-    ctx = template.new_context(context)
+    ctx = template.new_context(context, shared=True)
     consume(template.root_render_func(ctx))
     return ctx.vars["result"]
 
@@ -72,7 +72,8 @@ def _render_template(env: Environment, template_str: str, context: dict) -> str:
 
 def _render_compiled_template(env: Environment, code: Any, context: dict) -> str:
     template = env.template_class.from_code(env, code, env.globals, None)
-    return template.render(context)
+    ctx = template.new_context(context, shared=True)
+    return env.concat(template.root_render_func(ctx))
 
 
 def _eval_node(expr_node: nodes.Expr, env: Environment, context: dict) -> Any:
