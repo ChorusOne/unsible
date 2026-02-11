@@ -1,7 +1,7 @@
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from jinja2 import Environment
 from yaml import YAMLError
@@ -288,6 +288,9 @@ class PlanBuilder:
 
                 return self._process_with_loop(task_def, analyzed_when)
 
+            if isinstance(task_def, BlockTaskDef):
+                return self._process_block_with_when(task_def, analyzed_when)
+
             result = self._evaluate_condition_and_execute(task_def, analyzed_when)
             if result is None:
                 if task_def.register:
@@ -391,6 +394,36 @@ class PlanBuilder:
                     result.update(c.analysis.all_vars)
             return result
         return set()
+
+    def _combine_when_conditions(
+        self,
+        parent_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+        child_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+    ) -> "AnalyzedCondition | bool | list[AnalyzedCondition]":
+        if parent_when is True:
+            return child_when
+        if child_when is True:
+            return parent_when
+
+        conditions: list[AnalyzedCondition] = []
+
+        if isinstance(parent_when, list):
+            conditions.extend(cast("list[AnalyzedCondition]", parent_when))
+        elif parent_when is not False:
+            conditions.append(cast(AnalyzedCondition, parent_when))
+
+        if isinstance(child_when, list):
+            conditions.extend(cast("list[AnalyzedCondition]", child_when))
+        elif child_when is not False:
+            conditions.append(cast(AnalyzedCondition, child_when))
+
+        if not conditions:
+            return False
+
+        if len(conditions) == 1:
+            return conditions[0]
+
+        return conditions
 
     def _process_with_loop(
         self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
@@ -554,12 +587,7 @@ class PlanBuilder:
         return replace(task_def, vars={}, loop=None, loop_var="item")
 
     def _process_single(self, task_def: TaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
-        if isinstance(task_def, BlockTaskDef):
-            block_result = self._process_block(task_def, when)
-            if isinstance(block_result, Err):
-                return block_result
-            return Ok([block_result.value])
-        elif isinstance(task_def, IncludeTasksDef):
+        if isinstance(task_def, IncludeTasksDef):
             return self._process_include(task_def, when)
         elif isinstance(task_def, DynamicIncludeTasksDef):
             return self._process_dynamic_include(task_def, when)
@@ -574,11 +602,19 @@ class PlanBuilder:
         else:
             return Err(PlanError.from_task_def(f"Unknown task type: {type(task_def)}", task_def))
 
-    def _process_block(self, task_def: BlockTaskDef, when: bool | str | list) -> Result[ResolvedTask]:
-        child_result = self._process_child_task_defs(task_def.block_tasks)
+    def _process_block_with_when(
+        self, task_def: BlockTaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
+    ) -> Result[list[ResolvedTask]]:
+        child_result = self._process_child_task_defs(task_def.block_tasks, parent_when=analyzed_when)
         if isinstance(child_result, Err):
             return child_result
         parsed_tasks = child_result.value
+
+        if not parsed_tasks:
+            if task_def.register:
+                skipped_result = {"skipped": True, "changed": False}
+                self.ctx.register_static_var_global(task_def.register, skipped_result)
+            return Ok([])
 
         notify_result = self._resolve_notify(task_def)
         if isinstance(notify_result, Err):
@@ -586,17 +622,16 @@ class PlanBuilder:
 
         block_args = BlockArgs(tasks=parsed_tasks)
 
-        return Ok(
-            ResolvedTask(
-                module="block",
-                args=block_args,
-                when=when,
-                register=task_def.register,
-                name=task_def.name,
-                role=self.ctx.role,
-                notify=notify_result.value,
-            )
+        block_task = ResolvedTask(
+            module="block",
+            args=block_args,
+            when=True,
+            register=task_def.register,
+            name=task_def.name,
+            role=self.ctx.role,
+            notify=notify_result.value,
         )
+        return Ok([block_task])
 
     def _process_include(self, task_def: IncludeTasksDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
         rel_included_path = task_def.children_source or task_def.source_file
@@ -934,9 +969,17 @@ class PlanBuilder:
             role=resolved.role,
         )
 
-    def _process_child_task_defs(self, task_defs: list[TaskDef]) -> Result[list[BlockTask]]:
+    def _process_child_task_defs(
+        self,
+        task_defs: list[TaskDef],
+        parent_when: "AnalyzedCondition | bool | list[AnalyzedCondition] | None" = None,
+    ) -> Result[list[BlockTask]]:
         parsed_tasks: list[BlockTask] = []
         for task_def in task_defs:
+            if parent_when is not None and parent_when is not True:
+                combined_when = self._combine_when_conditions(parent_when, task_def.when)
+                task_def = replace(task_def, when=combined_when)
+
             result = self.process_task_def(task_def)
             if isinstance(result, Err):
                 return result

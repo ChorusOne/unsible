@@ -1,3 +1,5 @@
+import pytest
+
 from tests.helpers import build_from_dicts, make_builder
 from unsible.errors import Err, Ok, format_basic
 from unsible.modules import DebugArgs
@@ -129,18 +131,21 @@ def test_nested_blocks():
 
 
 def test_block_with_loop():
+
     tasks = [{"block": [{"debug": {"msg": "Item: {{ item }}"}}], "loop": [1, 2, 3]}]
 
     builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
-    plan = build_from_dicts(builder, tasks).value
+    with pytest.raises(ValueError, match="'loop' is not a valid attribute for a Block"):
+        build_from_dicts(builder, tasks)
 
-    # Static loop is unrolled: 3 blocks
-    assert len(plan.tasks) == 3
-    for i, block_task in enumerate(plan.tasks):
-        assert block_task.module == "block"
-        assert isinstance(block_task.args, BlockArgs)
-        assert len(block_task.args.tasks) == 1
-        assert block_task.args.tasks[0].args.msg == f"Item: {i + 1}"
+
+def test_block_with_with_items():
+
+    tasks = [{"block": [{"debug": {"msg": "Item: {{ item }}"}}], "with_items": [1, 2, 3]}]
+
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    with pytest.raises(ValueError, match="'with_items' is not a valid attribute for a Block"):
+        build_from_dicts(builder, tasks)
 
 
 def test_block_template_resolution():
@@ -277,3 +282,35 @@ def test_nested_block_when_undefined_var_skips_validation():
     second_task = outer_block.args.tasks[1]
     assert second_task.module == "debug"
     assert second_task.args.msg == "After inner block"
+
+
+def test_block_when_with_child_loop():
+    tasks = [
+        {
+            "when": "item.type == 'type1'",
+            "block": [
+                {
+                    "debug": {"msg": "Processing {{ item.name }}"},
+                    "loop": [{"type": "type1", "name": "A"}, {"type": "type2", "name": "B"}],
+                }
+            ],
+        }
+    ]
+
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+    plan = result.value
+
+    assert len(plan.tasks) == 1
+    block_task = plan.tasks[0]
+    assert block_task.module == "block"
+    assert isinstance(block_task.args, BlockArgs)
+    assert len(block_task.args.tasks) == 1
+
+    debug_task = block_task.args.tasks[0]
+    assert debug_task.module == "debug"
+    assert isinstance(debug_task.args, DebugArgs)
+    assert debug_task.args.msg == "Processing A"
+    assert debug_task.when is True

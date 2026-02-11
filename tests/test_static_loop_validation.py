@@ -75,43 +75,6 @@ def test_runtime_loop_produces_task_with_loop(tmp_path):
     assert plan.tasks[1].loop_var == "item"
 
 
-def test_nested_static_loops_no_warnings(tmp_path):
-    playbook_dir = str(tmp_path)
-
-    host_vars = {"host1": {}}
-    group_vars = {}
-    groups = {"all": ["host1"]}
-
-    tasks = [
-        {
-            "name": "Outer loop",
-            "loop": ["x", "y", "z"],
-            "loop_control": {"loop_var": "outer_var"},
-            "block": [
-                {"name": "Inner loop", "debug": {"msg": "Outer: {{ outer_var }}, Inner: {{ item }}"}, "loop": [1, 2, 3]}
-            ],
-        }
-    ]
-
-    builder = make_builder(
-        "host1",
-        host_vars,
-        group_vars,
-        playbook_dir,
-        groups,
-        check_mode=False,
-        extra_vars={},
-        safe_lookup_plugins=frozenset(),
-        lints=[],
-        inventory_dir=".",
-    )
-    result = build_from_dicts(builder, tasks)
-
-    assert isinstance(result, Ok)
-    plan = result.value
-    assert len(plan.warnings) == 0
-
-
 def test_include_tasks_with_static_loop_no_warnings(tmp_path):
     playbook_dir = str(tmp_path)
 

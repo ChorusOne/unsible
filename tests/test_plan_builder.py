@@ -361,29 +361,33 @@ def test_nested_loops_block_with_inner_loop(builder):
         }
     ]
 
+    with pytest.raises(ValueError, match="'loop' is not a valid attribute for a Block"):
+        build_from_dicts(builder, tasks)
+
+
+def test_nested_loops_without_block(builder):
+    tasks = [
+        {
+            "file": {
+                "path": "/etc/file{{ item.suffix }}",
+                "state": "file",
+                "mode": "{{ item.mode }}",
+            },
+            "loop": [{"suffix": "1", "mode": "0600"}, {"suffix": "2", "mode": "0644"}],
+        }
+    ]
+
     plan = build_from_dicts(builder, tasks).value
 
-    # Outer loop unrolled: 3 blocks (rsa, ecdsa, ed25519)
-    assert len(plan.tasks) == 3
+    assert len(plan.tasks) == 2
 
-    key_types = ["rsa", "ecdsa", "ed25519"]
-    for i, block_task in enumerate(plan.tasks):
-        assert block_task.module == "block"
+    assert plan.tasks[0].module == "file"
+    assert plan.tasks[0].args.path == "/etc/file1"
+    assert plan.tasks[0].args.mode == "0600"
 
-        # Inner loop unrolled: 2 file tasks per block
-        assert len(block_task.args.tasks) == 2
-
-        # First task: no suffix, mode 0600
-        task1 = block_task.args.tasks[0]
-        assert task1.module == "file"
-        assert task1.args.path == f"/etc/ssh/ssh_host_{key_types[i]}_key"
-        assert task1.args.mode == "0600"
-
-        # Second task: .pub suffix, mode 0644
-        task2 = block_task.args.tasks[1]
-        assert task2.module == "file"
-        assert task2.args.path == f"/etc/ssh/ssh_host_{key_types[i]}_key.pub"
-        assert task2.args.mode == "0644"
+    assert plan.tasks[1].module == "file"
+    assert plan.tasks[1].args.path == "/etc/file2"
+    assert plan.tasks[1].args.mode == "0644"
 
 
 def test_template_with_undefined_variable_in_src_fails(tmp_path):

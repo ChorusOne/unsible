@@ -320,6 +320,12 @@ def parse_task_def(task_dict: MarkedDict) -> TaskDef:
     module, module_key = modules[0]
 
     if module == "block":
+        loop_keys = {"loop", "with_items", "with_list", "with_dict", "with_first_found"}
+        found_loop_keys = loop_keys & set(task_dict.keys())
+        if found_loop_keys:
+            key = next(iter(found_loop_keys))
+            raise ValueError(f"'{key}' is not a valid attribute for a Block")
+
         raw_block_tasks = task_dict.get("block", [])
         source_file = task_dict.get("_source_file", "")
         set_source_file_recursive(raw_block_tasks, source_file, only_if_missing=True)
