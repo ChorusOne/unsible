@@ -187,10 +187,22 @@ def _iter_access_nodes(ast):
 
 
 @dataclass(frozen=True, slots=True)
-class VarAccess:
-    var_name: str
-    fields: tuple[str, ...]
+class SourcePosition:
+    name: str
     lineno: int
+
+
+@dataclass(frozen=True, slots=True)
+class VarAccess:
+    positions: tuple[SourcePosition, ...]
+
+    @property
+    def var_name(self) -> str:
+        return self.positions[0].name
+
+    @property
+    def fields(self) -> tuple[str, ...]:
+        return tuple(p.name for p in self.positions[1:])
 
     @property
     def key(self) -> tuple[str, tuple[str, ...]]:
@@ -202,28 +214,26 @@ def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[VarAccess
 
     for node in _iter_access_nodes(ast):
         if isinstance(node, nodes.Getattr):
-            parts = [node.attr]
+            parts: list[tuple[str, int]] = [(node.attr, node.lineno)]
         else:
-            parts = [node.arg.value]
+            parts = [(node.arg.value, node.lineno)]
         current = node.node
         while True:
             if isinstance(current, nodes.Getattr):
-                parts.append(current.attr)
+                parts.append((current.attr, current.lineno))
                 current = current.node
             elif _is_const_str_getitem(current):
-                parts.append(current.arg.value)
+                parts.append((current.arg.value, current.lineno))
                 current = current.node
             else:
                 break
         if isinstance(current, nodes.Name):
-            parts.append(current.name)
+            parts.append((current.name, current.lineno))
             parts.reverse()
 
-            var_name = parts[0]
-            fields = tuple(parts[1:])
-
-            if var_name not in set_vars:
-                accesses.append(VarAccess(var_name, fields, node.lineno))
+            if parts[0][0] not in set_vars:
+                positions = tuple(SourcePosition(name, lineno) for name, lineno in parts)
+                accesses.append(VarAccess(positions))
 
     return tuple(accesses)
 
@@ -358,8 +368,7 @@ class UndefinedVarDiagnostic(RawDiagnostic):
 
 @dataclass(frozen=True)
 class InvalidFieldDiagnostic(RawDiagnostic):
-    chain: tuple[str, ...] = ()
-    lineno: int = 0
+    chain: tuple[SourcePosition, ...] = ()
 
 
 def _validate_template_vars(
@@ -398,10 +407,10 @@ def _validate_accesses(
         error: RawDiagnostic | None = None
         if access.var_name in runtime_var_registry:
             reg_var = runtime_var_registry[access.var_name]
-            field_warnings, error = _validate_field_access(reg_var, list(access.fields), access.lineno)
+            field_warnings, error = _validate_field_access(reg_var, access.positions)
             warnings.extend(field_warnings)
         elif access.var_name in context:
-            error = _validate_static_field_access(access.var_name, access.fields, context, access.lineno)
+            error = _validate_static_field_access(access.positions, context)
 
         if error:
             if unreachable is None:
@@ -859,11 +868,12 @@ _LIST_METHODS = frozenset(
 
 
 def _validate_static_field_access(
-    var_name: str, fields: tuple[str, ...], context: dict[str, Any], lineno: int
+    positions: tuple[SourcePosition, ...], context: dict[str, Any]
 ) -> InvalidFieldDiagnostic | None:
-    if not fields:
+    if len(positions) < 2:
         return None
 
+    var_name = positions[0].name
     current = context.get(var_name)
     if current is None:
         return None
@@ -871,25 +881,25 @@ def _validate_static_field_access(
     if not isinstance(current, (dict, list)):
         return None
 
-    for i, field in enumerate(fields):
+    for i, pos in enumerate(positions[1:]):
+        field = pos.name
         if isinstance(current, dict):
             if field in _DICT_METHODS:
                 return None
             if field not in current:
-                chain = (var_name,) + fields[: i + 1]
+                chain = positions[: i + 2]
+                dotted = ".".join(p.name for p in chain)
                 available = sorted(current.keys()) if current else []
-                msg = (
-                    f"Invalid field access: {'.'.join(chain)}. "
-                    f"Field '{field}' does not exist. Available fields: {available}"
-                )
-                return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain, lineno)
+                msg = f"Invalid field access: {dotted}. Field '{field}' does not exist. Available fields: {available}"
+                return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain)
             current = current[field]
         elif isinstance(current, list):
             if field in _LIST_METHODS:
                 return None
-            chain = (var_name,) + fields[: i + 1]
-            msg = f"Invalid field access: {'.'.join(chain)}. Cannot access field '{field}' on a list"
-            return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain, lineno)
+            chain = positions[: i + 2]
+            dotted = ".".join(p.name for p in chain)
+            msg = f"Invalid field access: {dotted}. Cannot access field '{field}' on a list"
+            return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain)
         else:
             return None
 
@@ -897,7 +907,7 @@ def _validate_static_field_access(
 
 
 def _validate_field_access(
-    reg_var: RegisteredVar, fields: list[str], lineno: int
+    reg_var: RegisteredVar, positions: tuple[SourcePosition, ...]
 ) -> tuple[list[RawDiagnostic], InvalidFieldDiagnostic | None]:
     warnings: list[RawDiagnostic] = []
 
@@ -916,18 +926,16 @@ def _validate_field_access(
             )
         return warnings, None
 
-    if not fields:
+    if len(positions) < 2:
         return warnings, None
 
     allowed_fields = COMMON_RETURN_FIELDS | module_fields
-    first_field = fields[0]
+    first_field = positions[1].name
 
     if first_field not in allowed_fields:
-        chain = (reg_var.var_name,) + tuple(fields)
-        msg = (
-            f"Invalid field access: {'.'.join(chain)}. Module '{reg_var.module}' only returns: {sorted(allowed_fields)}"
-        )
-        return warnings, InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain, lineno)
+        dotted = ".".join(p.name for p in positions)
+        msg = f"Invalid field access: {dotted}. Module '{reg_var.module}' only returns: {sorted(allowed_fields)}"
+        return warnings, InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, positions)
     return warnings, None
 
 
