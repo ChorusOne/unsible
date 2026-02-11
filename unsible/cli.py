@@ -13,6 +13,7 @@ from unsible.errors import Err, YamlParseError, format_basic, format_github
 from unsible.fancy import format_fancy
 from unsible.inventory import load_inventory_with_limit
 from unsible.lints import get_active_lints
+from unsible.marked_yaml import load_yaml_file
 from unsible.plan_context import InventoryCache
 from unsible.rule import Severity
 from unsible.task_def import BlockTaskDef, IncludeRoleDef, IncludeTasksDef, TaskDef
@@ -22,7 +23,6 @@ from unsible.validation_runner import (
     prepare_play,
     validate_play,
 )
-from unsible.yaml import load_yaml_file
 
 
 def existing_file(path: str) -> Path:

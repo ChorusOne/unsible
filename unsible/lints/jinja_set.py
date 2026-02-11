@@ -5,9 +5,9 @@ from typing import TYPE_CHECKING
 from jinja2 import nodes
 
 from unsible.errors import Diagnostic, Label, Note, TaskLocation
+from unsible.marked_yaml import MarkedStr
 from unsible.rule import Rule, Severity
 from unsible.task_def import StaticTemplateSource, TemplateTaskDef
-from unsible.yaml import MarkedStr
 
 if TYPE_CHECKING:
     from pathlib import Path

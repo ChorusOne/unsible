@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from unsible.yaml import load_yaml_vars_file
+from unsible.marked_yaml import load_yaml_vars_file
 
 
 @dataclass

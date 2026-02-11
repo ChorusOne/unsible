@@ -1,13 +1,13 @@
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from unsible.marked_yaml import MarkedDict, MarkedStr
 from unsible.modules import (
     DebugArgs,
     get_module_info,
 )
 from unsible.partial_evaluation import JINJA_ENV
 from unsible.task_def import extract_module
-from unsible.yaml import MarkedDict, MarkedStr
 
 
 @dataclass

@@ -1,6 +1,7 @@
 from yaml import Mark
 
 from unsible.errors import Result
+from unsible.marked_yaml import MarkedDict, MarkedInt, MarkedStr
 from unsible.plan_builder import PlanBuilder
 from unsible.plan_context import (
     PlanContext,
@@ -10,7 +11,6 @@ from unsible.plan_context import (
 )
 from unsible.resolver import PlayResolver
 from unsible.task_def import parse_tasks, set_source_file_recursive
-from unsible.yaml import MarkedDict, MarkedInt, MarkedStr
 
 _DUMMY_MARK = Mark("dummy mark", 0, 0, 0, None, 0)
 

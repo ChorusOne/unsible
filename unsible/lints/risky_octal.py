@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from unsible.errors import Diagnostic, TaskLocation
+from unsible.marked_yaml import MarkedInt
 from unsible.rule import Rule, Severity
 from unsible.task_def import ModuleTaskDef, TemplateTaskDef
-from unsible.yaml import MarkedInt
 
 if TYPE_CHECKING:
     from unsible.task_def import TaskDef

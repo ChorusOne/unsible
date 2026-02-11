@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from unsible.errors import YamlParseError
-from unsible.yaml import load_yaml_all
+from unsible.marked_yaml import load_yaml_all
 
 
 def test_unquoted_template_simple():

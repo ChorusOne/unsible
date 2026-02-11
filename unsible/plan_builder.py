@@ -17,6 +17,7 @@ from unsible.errors import (
     TaskLocation,
 )
 from unsible.lints import LintFn
+from unsible.marked_yaml import MarkedStr, load_yaml_file
 from unsible.partial_evaluation import (
     AnalyzedCondition,
     AnalyzedModuleArgs,
@@ -55,7 +56,6 @@ from unsible.task_types import (
     ResolvedTask,
     parse_args,
 )
-from unsible.yaml import MarkedStr, load_yaml_file
 
 
 def _is_identifier_char(c: str) -> bool:

@@ -1,7 +1,7 @@
 import pytest
 
+from unsible.marked_yaml import MarkedStr
 from unsible.task_types import parse_args, parse_module_string_args
-from unsible.yaml import MarkedStr
 
 ms = lambda s: MarkedStr(s, None)
 

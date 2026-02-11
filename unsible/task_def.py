@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Union, get_args, get_origin, get_type_hints
 
-from unsible.yaml import MarkedDict, MarkedStr
+from unsible.marked_yaml import MarkedDict, MarkedStr
 
 if TYPE_CHECKING:
     from unsible.partial_evaluation import (

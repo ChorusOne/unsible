@@ -131,7 +131,7 @@ class UnsibleLoader(pyyaml.CSafeLoader):
         super().__init__(stream)
         self.add_constructor("tag:yaml.org,2002:map", type(self).construct_yaml_map)
 
-    def construct_object(self, node, deep=False):
+    def construct_object(self, node: pyyaml.Node, deep: bool = False) -> Any:
         obj = super().construct_object(node, deep=deep)
         mark: pyyaml.Mark = node.start_mark
         match obj:
@@ -145,7 +145,7 @@ class UnsibleLoader(pyyaml.CSafeLoader):
                 return MarkedFloat(obj, mark, node.value)
         return obj
 
-    def construct_yaml_map(self, node):
+    def construct_yaml_map(self, node: pyyaml.MappingNode) -> Any:
         from unsible.errors import YamlParseError
 
         for key_node, _ in node.value:

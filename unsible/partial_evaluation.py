@@ -2,7 +2,7 @@ import copy
 import functools
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, Generic, TypeAlias, TypeVar
+from typing import Any, TypeAlias, TypeVar
 
 from jinja2 import Environment, meta, nodes
 from jinja2.utils import consume
@@ -14,11 +14,10 @@ from unsible.lib import (
     UnsibleOmit,
     register_ansible_filters,
 )
+from unsible.marked_yaml import MarkedDict, MarkedInt, MarkedStr
 from unsible.modules import MODULE_RETURN_TYPES
 from unsible.rule import Rule
-from unsible.yaml import MarkedDict, MarkedInt, MarkedStr
 
-T = TypeVar("T")
 RawT = TypeVar("RawT", bound="MarkedDict | list")
 
 Scalar: TypeAlias = int | bool | float | None

@@ -1,8 +1,8 @@
 import pytest
 
 from tests.helpers import _mark_recursive
+from unsible.marked_yaml import MarkedStr
 from unsible.task_def import parse_task_def
-from unsible.yaml import MarkedStr
 
 
 def _parse(raw: dict):

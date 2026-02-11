@@ -4,9 +4,9 @@ from unsible.lints.key_order import check as check_key_order
 from unsible.lints.no_jinja_when import check as check_no_jinja_when
 from unsible.lints.risky_file_permissions import check as check_risky_file_permissions
 from unsible.lints.risky_octal import check as check_risky_octal
+from unsible.marked_yaml import MarkedStr
 from unsible.resolver import PlayResolver
 from unsible.task_def import parse_task_def, parse_tasks
-from unsible.yaml import MarkedStr
 
 
 def _parse(raw: dict):

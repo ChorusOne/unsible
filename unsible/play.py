@@ -1,14 +1,14 @@
 import os
 from dataclasses import dataclass, field
 
-from unsible.task_def import set_source_file_recursive
-from unsible.yaml import (
+from unsible.marked_yaml import (
     MarkedDict,
     MarkedStr,
     load_yaml_file,
     load_yaml_file_all,
     load_yaml_vars_file,
 )
+from unsible.task_def import set_source_file_recursive
 
 RoleDependency = tuple[str, str | list | None, dict]
 

@@ -4,10 +4,10 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from unsible.errors import Diagnostic, Insertion, Label, Note, PlanError, _display_path
-from unsible.yaml import read_source_lines as _read_source_lines
+from unsible.marked_yaml import read_source_lines as _read_source_lines
 
 if TYPE_CHECKING:
-    from unsible.yaml import MarkedDict
+    from unsible.marked_yaml import MarkedDict
 
 
 _ANSI = {

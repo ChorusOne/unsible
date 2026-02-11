@@ -5,6 +5,7 @@ from pathlib import Path
 from unsible import builtin_rules
 from unsible.errors import Diagnostic, Note
 from unsible.lints import LintFn
+from unsible.marked_yaml import MarkedDict, MarkedStr, load_yaml_file
 from unsible.partial_evaluation import AnalyzedValue
 from unsible.play import find_role_base
 from unsible.task_def import (
@@ -19,11 +20,10 @@ from unsible.task_def import (
     parse_tasks,
     set_source_file_recursive,
 )
-from unsible.yaml import MarkedDict, MarkedStr, load_yaml_file
 
 
 class _HandlerIndex:
-    def __init__(self):
+    def __init__(self) -> None:
         self.handlers: dict[str, HandlerTaskDef] = {}
         self.listen_topics: set[str] = set()
 
