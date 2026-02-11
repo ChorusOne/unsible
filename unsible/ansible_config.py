@@ -26,7 +26,7 @@ def parse_ansible_cfg(cfg_path: Path) -> dict[str, str]:
 
     result = {}
     if "defaults" in config:
-        for key in ["filter_plugins", "lookup_plugins", "action_plugins", "callback_plugins"]:
+        for key in ["filter_plugins", "lookup_plugins", "action_plugins", "callback_plugins", "hash_behaviour"]:
             if key in config["defaults"]:
                 result[key] = config["defaults"][key]
 

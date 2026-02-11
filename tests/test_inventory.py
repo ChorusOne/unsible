@@ -1,7 +1,9 @@
 import pytest
 
 from unsible.inventory import (
+    HashBehaviour,
     Inventory,
+    get_merged_host_vars,
     load_inventory_with_limit,
     match_host_pattern,
     parse_inventory,
@@ -619,3 +621,76 @@ def test_match_host_pattern_with_list():
 
     result = match_host_pattern(["webservers", "databases"], inv)
     assert result == {"web1", "web2", "db1"}
+
+
+def test_hash_behaviour_replace_overwrites_dicts(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[webservers]\nweb1\n")
+
+    group_vars_dir = tmp_path / "group_vars"
+    group_vars_dir.mkdir()
+    (group_vars_dir / "all.yml").write_text("config:\n  a: 1\n  b: 2\n")
+    (group_vars_dir / "webservers.yml").write_text("config:\n  c: 3\n")
+
+    inv = load_inventory_with_limit(str(tmp_path), hash_behaviour=HashBehaviour.REPLACE)
+    merged = get_merged_host_vars(inv, "web1")
+
+    assert merged["config"] == {"c": 3}
+
+
+def test_hash_behaviour_merge_deep_merges_dicts(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[webservers]\nweb1\n")
+
+    group_vars_dir = tmp_path / "group_vars"
+    group_vars_dir.mkdir()
+    (group_vars_dir / "all.yml").write_text("config:\n  a: 1\n  b: 2\n")
+    (group_vars_dir / "webservers.yml").write_text("config:\n  c: 3\n")
+
+    inv = load_inventory_with_limit(str(tmp_path), hash_behaviour=HashBehaviour.MERGE)
+    merged = get_merged_host_vars(inv, "web1")
+
+    assert merged["config"] == {"a": 1, "b": 2, "c": 3}
+
+
+def test_hash_behaviour_merge_nested_dicts(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[webservers]\nweb1\n")
+
+    group_vars_dir = tmp_path / "group_vars"
+    group_vars_dir.mkdir()
+    (group_vars_dir / "all.yml").write_text("config:\n  db:\n    host: localhost\n    port: 5432\n")
+    (group_vars_dir / "webservers.yml").write_text("config:\n  db:\n    name: mydb\n")
+
+    inv = load_inventory_with_limit(str(tmp_path), hash_behaviour=HashBehaviour.MERGE)
+    merged = get_merged_host_vars(inv, "web1")
+
+    assert merged["config"] == {"db": {"host": "localhost", "port": 5432, "name": "mydb"}}
+
+
+def test_hash_behaviour_merge_host_vars_override(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[webservers]\nweb1\n")
+
+    group_vars_dir = tmp_path / "group_vars"
+    group_vars_dir.mkdir()
+    (group_vars_dir / "all.yml").write_text("config:\n  a: 1\n  b: 2\n")
+
+    host_vars_dir = tmp_path / "host_vars"
+    host_vars_dir.mkdir()
+    (host_vars_dir / "web1.yml").write_text("config:\n  b: 99\n  c: 3\n")
+
+    inv = load_inventory_with_limit(str(tmp_path), hash_behaviour=HashBehaviour.MERGE)
+    merged = get_merged_host_vars(inv, "web1")
+
+    assert merged["config"] == {"a": 1, "b": 99, "c": 3}
+
+
+def test_hash_behaviour_merge_multiple_files_in_group_dir(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[webservers]\nweb1\n")
+
+    group_vars_dir = tmp_path / "group_vars" / "webservers"
+    group_vars_dir.mkdir(parents=True)
+    (group_vars_dir / "01-base.yml").write_text("config:\n  a: 1\n  b: 2\n")
+    (group_vars_dir / "02-override.yml").write_text("config:\n  b: 99\n  c: 3\n")
+
+    inv = load_inventory_with_limit(str(tmp_path), hash_behaviour=HashBehaviour.MERGE)
+    merged = get_merged_host_vars(inv, "web1")
+
+    assert merged["config"] == {"a": 1, "b": 99, "c": 3}

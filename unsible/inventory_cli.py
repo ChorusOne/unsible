@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 import argparse
+import json
 import os
 import sys
 
-import orjson
-
-from unsible.inventory import get_merged_host_vars, load_inventory_with_limit
+from unsible.ansible_config import find_ansible_cfg, parse_ansible_cfg
+from unsible.inventory import (
+    HashBehaviour,
+    get_merged_host_vars,
+    load_inventory_with_limit,
+)
 
 
 def main():
@@ -30,7 +34,14 @@ def main():
     if args.list:
         limit_host = args.limit
 
-        inv = load_inventory_with_limit(inventory_path, limit=limit_host)
+        hash_behaviour = HashBehaviour.REPLACE
+        cfg_path = find_ansible_cfg(inventory_path)
+        if cfg_path:
+            cfg = parse_ansible_cfg(cfg_path)
+            if cfg.get("hash_behaviour") == "merge":
+                hash_behaviour = HashBehaviour.MERGE
+
+        inv = load_inventory_with_limit(inventory_path, limit=limit_host, hash_behaviour=hash_behaviour)
 
         if limit_host and limit_host not in inv.hosts:
             if not inv.hosts:
@@ -62,7 +73,7 @@ def main():
 
         output["_meta"] = {"hostvars": merged_hostvars, "groupvars": inv.group_vars}
 
-        sys.stdout.buffer.write(orjson.dumps(output, option=orjson.OPT_INDENT_2))
+        print(json.dumps(output, indent=True))
     else:
         parser.print_help()
         sys.exit(1)

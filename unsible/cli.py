@@ -8,10 +8,11 @@ from typing import Generator
 from yaml import YAMLError
 
 from unsible import builtin_rules
+from unsible.ansible_config import find_ansible_cfg, parse_ansible_cfg
 from unsible.config import DEFAULT_CONFIG, list_lints, load_config
 from unsible.errors import Err, YamlParseError, format_basic, format_github
 from unsible.fancy import format_fancy
-from unsible.inventory import load_inventory_with_limit
+from unsible.inventory import HashBehaviour, load_inventory_with_limit
 from unsible.lints import get_active_lints
 from unsible.marked_yaml import load_yaml_file
 from unsible.plan_context import InventoryCache
@@ -80,6 +81,16 @@ def _select_formatter(fmt: str):
     return format_fancy
 
 
+def _resolve_hash_behaviour(start_path: str) -> HashBehaviour:
+    cfg_path = find_ansible_cfg(start_path)
+    if cfg_path:
+        cfg = parse_ansible_cfg(cfg_path)
+        raw = cfg.get("hash_behaviour", "replace")
+        if raw == "merge":
+            return HashBehaviour.MERGE
+    return HashBehaviour.REPLACE
+
+
 def cmd_lint(args) -> None:
     config = load_user_config(args)
     lints = get_active_lints(config.disabled_lints)
@@ -138,8 +149,10 @@ def cmd_eval(args) -> None:
                 print(f"Error: Invalid YAML in extra vars file {ev_file}: {e}", file=sys.stderr)
                 sys.exit(1)
 
+    hash_behaviour = _resolve_hash_behaviour(str(args.playbook[0].parent))
+
     try:
-        inv = load_inventory_with_limit(args.inventory, limit=args.limit)
+        inv = load_inventory_with_limit(args.inventory, limit=args.limit, hash_behaviour=hash_behaviour)
     except FileNotFoundError:
         print(f"Error: Inventory not found: {args.inventory}", file=sys.stderr)
         sys.exit(1)

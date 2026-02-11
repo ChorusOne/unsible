@@ -1,10 +1,25 @@
 import json
 import shlex
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from unsible.lib import _deep_merge_dicts
 from unsible.marked_yaml import load_yaml_vars_file
+
+
+class HashBehaviour(Enum):
+    REPLACE = "replace"
+    MERGE = "merge"
+
+
+def _merge_vars(base: dict[str, Any], other: dict[str, Any], hash_behaviour: HashBehaviour) -> dict[str, Any]:
+    if hash_behaviour is HashBehaviour.MERGE:
+        return _deep_merge_dicts(base, other)
+    result = base.copy()
+    result.update(other)
+    return result
 
 
 @dataclass
@@ -15,6 +30,7 @@ class Inventory:
     group_vars: dict[str, dict[str, Any]] = field(default_factory=dict)
     group_children: dict[str, list[str]] = field(default_factory=dict)
     inventory_dir: str = ""
+    hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
 
 
 def parse_inventory(content: str) -> Inventory:
@@ -158,6 +174,7 @@ def parse_yaml_inventory(data: dict[str, Any]) -> Inventory:
 
 
 def _merge_inventories(base: Inventory, new: Inventory) -> Inventory:
+    hb = base.hash_behaviour
     base.hosts.update(new.hosts)
 
     for group, hosts in new.groups.items():
@@ -170,12 +187,12 @@ def _merge_inventories(base: Inventory, new: Inventory) -> Inventory:
     for host, vars_dict in new.host_vars.items():
         if host not in base.host_vars:
             base.host_vars[host] = {}
-        base.host_vars[host].update(vars_dict)
+        base.host_vars[host] = _merge_vars(base.host_vars[host], vars_dict, hb)
 
     for group, vars_dict in new.group_vars.items():
         if group not in base.group_vars:
             base.group_vars[group] = {}
-        base.group_vars[group].update(vars_dict)
+        base.group_vars[group] = _merge_vars(base.group_vars[group], vars_dict, hb)
 
     for group, children in new.group_children.items():
         if group not in base.group_children:
@@ -217,57 +234,61 @@ def _load_vars_from_yaml(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def load_host_vars(inventory_dir: Path, hostname: str) -> dict[str, Any]:
+def load_host_vars(
+    inventory_dir: Path, hostname: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
+) -> dict[str, Any]:
     host_vars_dir = inventory_dir / "host_vars"
     if not host_vars_dir.exists():
         return {}
 
-    vars_dict = {}
+    vars_dict: dict[str, Any] = {}
 
     host_file = host_vars_dir / f"{hostname}.yml"
     if host_file.exists():
-        vars_dict.update(_load_vars_from_yaml(host_file))
+        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(host_file), hash_behaviour)
 
     host_file_yaml = host_vars_dir / f"{hostname}.yaml"
     if host_file_yaml.exists():
-        vars_dict.update(_load_vars_from_yaml(host_file_yaml))
+        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(host_file_yaml), hash_behaviour)
 
     host_dir = host_vars_dir / hostname
     if host_dir.is_dir():
         for vars_file in sorted(host_dir.glob("*.yml")) + sorted(host_dir.glob("*.yaml")):
-            vars_dict.update(_load_vars_from_yaml(vars_file))
+            vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(vars_file), hash_behaviour)
 
     return vars_dict
 
 
-def load_group_vars(inventory_dir: Path, group_name: str) -> dict[str, Any]:
+def load_group_vars(
+    inventory_dir: Path, group_name: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
+) -> dict[str, Any]:
     group_vars_dir = inventory_dir / "group_vars"
     if not group_vars_dir.exists():
         return {}
 
-    vars_dict = {}
+    vars_dict: dict[str, Any] = {}
 
     group_file = group_vars_dir / f"{group_name}.yml"
     if group_file.exists():
-        vars_dict.update(_load_vars_from_yaml(group_file))
+        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(group_file), hash_behaviour)
 
     group_file_yaml = group_vars_dir / f"{group_name}.yaml"
     if group_file_yaml.exists():
-        vars_dict.update(_load_vars_from_yaml(group_file_yaml))
+        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(group_file_yaml), hash_behaviour)
 
     group_dir = group_vars_dir / group_name
     if group_dir.is_dir():
         for vars_file in sorted(group_dir.glob("*.yml")) + sorted(group_dir.glob("*.yaml")):
-            vars_dict.update(_load_vars_from_yaml(vars_file))
+            vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(vars_file), hash_behaviour)
 
     return vars_dict
 
 
-def parse_inventory_structure(path: str) -> Inventory:
+def parse_inventory_structure(path: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE) -> Inventory:
     file_path = Path(path)
 
     if file_path.is_dir():
-        return _parse_inventory_dir_structure(path)
+        return _parse_inventory_dir_structure(path, hash_behaviour)
 
     content = file_path.read_text()
     if path.endswith((".yml", ".yaml", ".json")):
@@ -276,14 +297,16 @@ def parse_inventory_structure(path: str) -> Inventory:
     else:
         inventory = parse_inventory(content)
 
+    inventory.hash_behaviour = hash_behaviour
     _resolve_group_children(inventory)
     return inventory
 
 
-def _parse_inventory_dir_structure(directory: str) -> Inventory:
+def _parse_inventory_dir_structure(directory: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE) -> Inventory:
     dir_path = Path(directory)
     inventory = Inventory()
     inventory.groups["all"] = []
+    inventory.hash_behaviour = hash_behaviour
 
     inventory_files = []
     for item in dir_path.iterdir():
@@ -310,8 +333,10 @@ def _parse_inventory_dir_structure(directory: str) -> Inventory:
     return inventory
 
 
-def load_inventory_with_limit(path: str, limit: str | None = None) -> Inventory:
-    inventory = parse_inventory_structure(path)
+def load_inventory_with_limit(
+    path: str, limit: str | None = None, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
+) -> Inventory:
+    inventory = parse_inventory_structure(path, hash_behaviour)
     inventory_dir = Path(path) if Path(path).is_dir() else Path(path).parent
     inventory.inventory_dir = str(inventory_dir.resolve())
 
@@ -354,17 +379,18 @@ def load_inventory_with_limit(path: str, limit: str | None = None) -> Inventory:
 
         groups_to_load &= limited_groups
 
+    hb = inventory.hash_behaviour
     for group in groups_to_load:
-        group_vars = load_group_vars(inventory_dir, group)
+        group_vars = load_group_vars(inventory_dir, group, hb)
         if group not in inventory.group_vars:
             inventory.group_vars[group] = {}
-        inventory.group_vars[group].update(group_vars)
+        inventory.group_vars[group] = _merge_vars(inventory.group_vars[group], group_vars, hb)
 
     for host in hosts_to_load:
-        host_vars = load_host_vars(inventory_dir, host)
+        host_vars = load_host_vars(inventory_dir, host, hb)
         if host not in inventory.host_vars:
             inventory.host_vars[host] = {}
-        inventory.host_vars[host].update(host_vars)
+        inventory.host_vars[host] = _merge_vars(inventory.host_vars[host], host_vars, hb)
 
     if limit:
         inventory.hosts = hosts_to_load
@@ -420,38 +446,39 @@ def match_host_pattern(pattern: str | list[str], inventory: Inventory) -> set[st
 def get_merged_host_vars(
     inventory: Inventory, hostname: str, extra_vars: dict[str, Any] | None = None, playbook_dir: str | None = None
 ) -> dict[str, Any]:
-    merged_vars = {}
+    hb = inventory.hash_behaviour
+    merged_vars: dict[str, Any] = {}
 
     if "all" in inventory.group_vars:
-        merged_vars.update(inventory.group_vars["all"])
+        merged_vars = _merge_vars(merged_vars, inventory.group_vars["all"], hb)
 
     host_groups = get_host_groups(inventory, hostname)
     for group in host_groups:
         if group != "all" and group in inventory.group_vars:
-            merged_vars.update(inventory.group_vars[group])
+            merged_vars = _merge_vars(merged_vars, inventory.group_vars[group], hb)
 
     if playbook_dir:
         playbook_path = Path(playbook_dir)
-        playbook_all_vars = load_group_vars(playbook_path, "all")
+        playbook_all_vars = load_group_vars(playbook_path, "all", hb)
         if playbook_all_vars:
-            merged_vars.update(playbook_all_vars)
+            merged_vars = _merge_vars(merged_vars, playbook_all_vars, hb)
 
         for group in host_groups:
             if group != "all":
-                playbook_group_vars = load_group_vars(playbook_path, group)
+                playbook_group_vars = load_group_vars(playbook_path, group, hb)
                 if playbook_group_vars:
-                    merged_vars.update(playbook_group_vars)
+                    merged_vars = _merge_vars(merged_vars, playbook_group_vars, hb)
 
     if extra_vars:
-        merged_vars.update(extra_vars)
+        merged_vars = _merge_vars(merged_vars, extra_vars, hb)
 
     if hostname in inventory.host_vars:
-        merged_vars.update(inventory.host_vars[hostname])
+        merged_vars = _merge_vars(merged_vars, inventory.host_vars[hostname], hb)
 
     if playbook_dir:
-        playbook_host_vars = load_host_vars(Path(playbook_dir), hostname)
+        playbook_host_vars = load_host_vars(Path(playbook_dir), hostname, hb)
         if playbook_host_vars:
-            merged_vars.update(playbook_host_vars)
+            merged_vars = _merge_vars(merged_vars, playbook_host_vars, hb)
 
     merged_vars["group_names"] = [g for g in sorted(host_groups) if g != "all"]
 
