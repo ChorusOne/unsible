@@ -314,3 +314,50 @@ def test_block_when_with_child_loop():
     assert isinstance(debug_task.args, DebugArgs)
     assert debug_task.args.msg == "Processing A"
     assert debug_task.when is True
+
+
+def test_block_when_false_skips_child_template_evaluation():
+    tasks = [
+        {
+            "set_fact": {"should_run": False},
+        },
+        {
+            "when": "should_run",
+            "block": [
+                {
+                    "set_fact": {
+                        "value": "{{ undefined_var_that_will_explode }}",
+                    }
+                }
+            ],
+        },
+    ]
+
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+    plan = result.value
+    assert len(plan.tasks) == 1
+
+
+def test_vars_with_unevaluatable_template_are_kept_as_runtime():
+    tasks = [
+        {
+            "set_fact": {"command_result": {"skipped": True}},
+        },
+        {
+            "set_fact": {"value": "{{ processed }}"},
+            "vars": {"processed": "{{ (command_result.stdout | from_json).field }}"},
+        },
+    ]
+
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+    plan = result.value
+    assert len(plan.tasks) == 2
+
+    task = plan.tasks[1]
+    assert task.module == "set_fact"

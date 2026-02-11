@@ -308,7 +308,11 @@ class PlanBuilder:
             with self.ctx.scoped(vars=evaluated):
                 var_result = self._evaluate_template(var_value, task_def)
             if isinstance(var_result, Err):
-                return var_result
+                if isinstance(var_value, (AnalyzedValue, AnalyzedStructure)):
+                    evaluated[var_name] = var_value.raw
+                else:
+                    evaluated[var_name] = var_value
+                continue
             match var_result.value:
                 case Static(value=val):
                     evaluated[var_name] = val
