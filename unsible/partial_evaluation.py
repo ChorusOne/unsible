@@ -325,10 +325,16 @@ class AnalyzedValue:
         if not self.analysis.has_templates:
             return warnings, None
 
-        optional_vars = _find_all_optional_vars(self.analysis.ast, context, evaluate_branches)
+        fast_optional = _find_optional_vars(self.analysis.ast)
 
-        required_vars = self.analysis.all_vars - optional_vars
+        required_vars = self.analysis.all_vars - fast_optional
         undefined_vars = required_vars - frozenset(context) - available_vars
+
+        if undefined_vars and evaluate_branches:
+            all_optional = _find_all_optional_vars(self.analysis.ast, context, evaluate_branches)
+            required_vars = self.analysis.all_vars - all_optional
+            undefined_vars = required_vars - frozenset(context) - available_vars
+
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             msg = f"Undefined variables: {sorted(undefined_vars)}"
@@ -337,7 +343,7 @@ class AnalyzedValue:
         unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
 
         for var_name, fields in self.analysis.var_accesses:
-            if var_name in optional_vars:
+            if var_name in fast_optional:
                 continue
 
             error: RawDiagnostic | None = None
@@ -371,10 +377,16 @@ class AnalyzedValue:
         if not self.analysis.has_templates:
             return Static(self.raw), warnings, None
 
-        optional_vars = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
+        fast_optional = _find_optional_vars(self.analysis.ast)
 
-        required_vars = self.analysis.all_vars - optional_vars
+        required_vars = self.analysis.all_vars - fast_optional
         undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
+
+        if undefined_vars and evaluate_branches:
+            all_optional = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
+            required_vars = self.analysis.all_vars - all_optional
+            undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
+
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             msg = f"Undefined variables: {sorted(undefined_vars)}"
@@ -383,7 +395,7 @@ class AnalyzedValue:
         unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
 
         for var_name, fields in self.analysis.var_accesses:
-            if var_name in optional_vars:
+            if var_name in fast_optional:
                 continue
 
             error: RawDiagnostic | None = None
@@ -457,9 +469,15 @@ class AnalyzedCondition:
 
         assert self.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
 
-        optional_vars = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
-        required_vars = self.analysis.all_vars - optional_vars
+        fast_optional = _find_optional_vars(self.analysis.ast)
+        required_vars = self.analysis.all_vars - fast_optional
         undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
+
+        if undefined_vars and evaluate_branches:
+            all_optional = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
+            required_vars = self.analysis.all_vars - all_optional
+            undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
+
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             return (
@@ -475,7 +493,7 @@ class AnalyzedCondition:
         unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
 
         for var_name, fields in self.analysis.var_accesses:
-            if var_name in optional_vars:
+            if var_name in fast_optional:
                 continue
 
             error: RawDiagnostic | None = None
@@ -1123,9 +1141,14 @@ class PartialEvaluator:
         if not analysis.has_templates:
             return set()
 
-        optional_vars = _find_all_optional_vars(analysis.ast, context, self.evaluate_branches)
+        fast_optional = _find_optional_vars(analysis.ast)
+        required = set(analysis.all_vars) - fast_optional
 
-        return set(analysis.all_vars) - optional_vars
+        if required and self.evaluate_branches:
+            all_optional = _find_all_optional_vars(analysis.ast, context, self.evaluate_branches)
+            required = set(analysis.all_vars) - all_optional
+
+        return required
 
     def evaluate_template(
         self,
