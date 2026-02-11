@@ -62,6 +62,36 @@ def _is_identifier_char(c: str) -> bool:
     return c.isalnum() or c == "_"
 
 
+def _find_field_access_labels(
+    lines: tuple[str, ...] | list[str],
+    line_offset: int,
+    field_access: str,
+) -> tuple[Label, ...]:
+    labels: list[Label] = []
+    for i, line in enumerate(lines):
+        abs_line = line_offset + i
+        col = 0
+        while True:
+            pos = line.find(field_access, col)
+            if pos == -1:
+                break
+            end = pos + len(field_access)
+            root_var = field_access.split(".")[0]
+            if (pos > 0 and _is_identifier_char(line[pos - 1])) or (end < len(line) and _is_identifier_char(line[end])):
+                col = end
+                continue
+            labels.append(
+                Label(
+                    line=abs_line,
+                    col=pos,
+                    end_col=end,
+                    text="invalid field access",
+                )
+            )
+            col = end
+    return tuple(labels)
+
+
 def _find_var_labels(
     lines: tuple[str, ...] | list[str],
     line_offset: int,
@@ -1067,11 +1097,18 @@ class PlanBuilder:
             self.warn(warning.message, warning.rule, task_def)
 
         if error:
-            if not error.undefined_vars:
+            if not error.undefined_vars and not error.invalid_field_access:
                 return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
 
             j2_text = source_path.read_text()
-            labels = _find_var_labels(j2_text.splitlines(), 0, error.undefined_vars)
+
+            if error.undefined_vars:
+                labels = _find_var_labels(j2_text.splitlines(), 0, error.undefined_vars)
+            elif error.invalid_field_access:
+                labels = _find_field_access_labels(j2_text.splitlines(), 0, error.invalid_field_access)
+            else:
+                labels = ()
+
             if not labels:
                 return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
 

@@ -298,6 +298,7 @@ class RawDiagnostic:
     message: str
     rule: Rule
     undefined_vars: frozenset[str] | None = None
+    invalid_field_access: str | None = None
 
 
 @dataclass(frozen=True)
@@ -833,14 +834,14 @@ def _validate_static_field_access(
                 msg = (
                     f"Invalid field access: {all_fields}. Field '{field}' does not exist. Available fields: {available}"
                 )
-                return RawDiagnostic(msg, builtin_rules.INVALID_TASK)
+                return RawDiagnostic(msg, builtin_rules.INVALID_TASK, invalid_field_access=all_fields)
             current = current[field]
         elif isinstance(current, list):
             if field in _LIST_METHODS:
                 return None
             all_fields = ".".join([var_name] + list(fields[: i + 1]))
             msg = f"Invalid field access: {all_fields}. Cannot access field '{field}' on a list"
-            return RawDiagnostic(msg, builtin_rules.INVALID_TASK)
+            return RawDiagnostic(msg, builtin_rules.INVALID_TASK, invalid_field_access=all_fields)
         else:
             return None
 
@@ -876,7 +877,7 @@ def _validate_field_access(
     if first_field not in allowed_fields:
         all_fields = ".".join([reg_var.var_name] + fields)
         msg = f"Invalid field access: {all_fields}. Module '{reg_var.module}' only returns: {sorted(allowed_fields)}"
-        return warnings, RawDiagnostic(msg, builtin_rules.INVALID_TASK)
+        return warnings, RawDiagnostic(msg, builtin_rules.INVALID_TASK, invalid_field_access=all_fields)
     return warnings, None
 
 
