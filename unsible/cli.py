@@ -118,16 +118,17 @@ def cmd_eval(args) -> None:
     formatter = _select_formatter(args.format)
     quiet = args.quiet
 
-    plays = list(parse_and_lint_playbooks(args.playbook, lints))
     seen_diagnostics = set()
     success_count = 0
     failure_count = 0
     warning_count = 0
-    for play in plays:
+    plays = []
+    for play in parse_and_lint_playbooks(args.playbook, lints):
+        plays.append(play)
         for w in play.lint_warnings:
             if w not in seen_diagnostics and config.should_show(w):
                 seen_diagnostics.add(w)
-                print(formatter(w, w.rule.id))
+                print(formatter(w, w.rule.id), flush=True)
                 if w.severity is Severity.ERROR:
                     failure_count += 1
                 else:
