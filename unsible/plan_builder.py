@@ -1089,9 +1089,7 @@ class PlanBuilder:
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
 
-        warnings, error = self.evaluator.validate_template_vars(
-            analyzed, jinja_context, runtime_var_names, self.ctx.role
-        )
+        warnings, error = analyzed.validate_only(runtime_var_names, jinja_context, self.evaluator.evaluate_branches)
 
         for warning in warnings:
             self.warn(warning.message, warning.rule, task_def)

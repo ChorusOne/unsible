@@ -221,6 +221,20 @@ def _find_all_optional_vars(ast, context: dict, evaluate_branches: bool) -> froz
     return result
 
 
+def _find_undefined_vars(
+    ast, all_vars: frozenset[str], context: dict, known_vars: frozenset[str], evaluate_branches: bool
+) -> tuple[frozenset[str], frozenset[str]]:
+    fast_optional = _find_optional_vars(ast)
+    undefined = all_vars - fast_optional - frozenset(context) - known_vars
+
+    if undefined and evaluate_branches:
+        all_optional = _find_all_optional_vars(ast, context, evaluate_branches)
+        undefined = all_vars - all_optional - frozenset(context) - known_vars
+        return all_optional, undefined
+
+    return fast_optional, undefined
+
+
 @functools.cache
 def _extract_var_names_from_node(node) -> frozenset[str]:
     var_names = set()
@@ -301,6 +315,57 @@ class RawDiagnostic:
     invalid_field_access: str | None = None
 
 
+def _validate_template_vars(
+    analysis: TemplateAnalysis,
+    context: dict,
+    known_vars: frozenset[str],
+    runtime_var_registry: dict[str, RegisteredVar],
+    evaluate_branches: bool,
+    undefined_msg: str = "Undefined variables",
+) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
+    optional_vars, undefined_vars = _find_undefined_vars(
+        analysis.ast, analysis.all_vars, context, known_vars, evaluate_branches
+    )
+
+    if undefined_vars:
+        fvars = frozenset(undefined_vars)
+        msg = f"{undefined_msg}: {sorted(undefined_vars)}"
+        return [], RawDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
+
+    return _validate_accesses(analysis, optional_vars, context, runtime_var_registry)
+
+
+def _validate_accesses(
+    analysis: TemplateAnalysis,
+    optional_vars: frozenset[str],
+    context: dict,
+    runtime_var_registry: dict[str, RegisteredVar],
+) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
+    warnings: list[RawDiagnostic] = []
+    unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
+
+    for var_name, fields in analysis.var_accesses:
+        if var_name in optional_vars:
+            continue
+
+        error: RawDiagnostic | None = None
+        if var_name in runtime_var_registry:
+            reg_var = runtime_var_registry[var_name]
+            field_warnings, error = _validate_field_access(reg_var, list(fields))
+            warnings.extend(field_warnings)
+        elif var_name in context:
+            error = _validate_static_field_access(var_name, fields, context)
+
+        if error:
+            if unreachable is None:
+                unreachable = _find_unreachable_accesses(analysis.ast, context)
+            if (var_name, fields) in unreachable:
+                continue
+            return warnings, error
+
+    return warnings, None
+
+
 @dataclass(frozen=True)
 class AnalyzedValue:
     raw: MarkedStr | str
@@ -316,52 +381,13 @@ class AnalyzedValue:
     def validate_only(
         self,
         available_vars: frozenset[str],
-        runtime_var_registry: dict[str, RegisteredVar],
         context: dict[str, Any],
         evaluate_branches: bool,
     ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
-        warnings: list[RawDiagnostic] = []
-
         if not self.analysis.has_templates:
-            return warnings, None
+            return [], None
 
-        fast_optional = _find_optional_vars(self.analysis.ast)
-
-        required_vars = self.analysis.all_vars - fast_optional
-        undefined_vars = required_vars - frozenset(context) - available_vars
-
-        if undefined_vars and evaluate_branches:
-            all_optional = _find_all_optional_vars(self.analysis.ast, context, evaluate_branches)
-            required_vars = self.analysis.all_vars - all_optional
-            undefined_vars = required_vars - frozenset(context) - available_vars
-
-        if undefined_vars:
-            fvars = frozenset(undefined_vars)
-            msg = f"Undefined variables: {sorted(undefined_vars)}"
-            return warnings, RawDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
-
-        unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
-
-        for var_name, fields in self.analysis.var_accesses:
-            if var_name in fast_optional:
-                continue
-
-            error: RawDiagnostic | None = None
-            if var_name in runtime_var_registry:
-                reg_var = runtime_var_registry[var_name]
-                field_warnings, error = _validate_field_access(reg_var, list(fields))
-                warnings.extend(field_warnings)
-            elif var_name in context:
-                error = _validate_static_field_access(var_name, fields, context)
-
-            if error:
-                if unreachable is None:
-                    unreachable = _find_unreachable_accesses(self.analysis.ast, context)
-                if (var_name, fields) in unreachable:
-                    continue
-                return warnings, error
-
-        return warnings, None
+        return _validate_template_vars(self.analysis, context, available_vars, {}, evaluate_branches)
 
     def evaluate(
         self,
@@ -377,41 +403,12 @@ class AnalyzedValue:
         if not self.analysis.has_templates:
             return Static(self.raw), warnings, None
 
-        fast_optional = _find_optional_vars(self.analysis.ast)
-
-        required_vars = self.analysis.all_vars - fast_optional
-        undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
-
-        if undefined_vars and evaluate_branches:
-            all_optional = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
-            required_vars = self.analysis.all_vars - all_optional
-            undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
-
-        if undefined_vars:
-            fvars = frozenset(undefined_vars)
-            msg = f"Undefined variables: {sorted(undefined_vars)}"
-            return Static(None), warnings, RawDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
-
-        unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
-
-        for var_name, fields in self.analysis.var_accesses:
-            if var_name in fast_optional:
-                continue
-
-            error: RawDiagnostic | None = None
-            if var_name in runtime_var_registry:
-                reg_var = runtime_var_registry[var_name]
-                field_warnings, error = _validate_field_access(reg_var, list(fields))
-                warnings.extend(field_warnings)
-            elif var_name in jinja_context:
-                error = _validate_static_field_access(var_name, fields, jinja_context)
-
-            if error:
-                if unreachable is None:
-                    unreachable = _find_unreachable_accesses(self.analysis.ast, jinja_context)
-                if (var_name, fields) in unreachable:
-                    continue
-                return Static(None), warnings, error
+        val_warnings, val_error = _validate_template_vars(
+            self.analysis, jinja_context, runtime_var_names, runtime_var_registry, evaluate_branches
+        )
+        warnings.extend(val_warnings)
+        if val_error:
+            return Static(None), warnings, val_error
 
         if self.analysis.uses_runtime_vars(runtime_var_names):
             return RuntimeDependent(), warnings, None
@@ -469,47 +466,17 @@ class AnalyzedCondition:
 
         assert self.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
 
-        fast_optional = _find_optional_vars(self.analysis.ast)
-        required_vars = self.analysis.all_vars - fast_optional
-        undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
-
-        if undefined_vars and evaluate_branches:
-            all_optional = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
-            required_vars = self.analysis.all_vars - all_optional
-            undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
-
-        if undefined_vars:
-            fvars = frozenset(undefined_vars)
-            return (
-                Static(None),
-                warnings,
-                RawDiagnostic(
-                    f"Undefined variables in when clause: {sorted(undefined_vars)}",
-                    builtin_rules.UNDEFINED_VARIABLE,
-                    fvars,
-                ),
-            )
-
-        unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
-
-        for var_name, fields in self.analysis.var_accesses:
-            if var_name in fast_optional:
-                continue
-
-            error: RawDiagnostic | None = None
-            if var_name in runtime_var_registry:
-                reg_var = runtime_var_registry[var_name]
-                field_warnings, error = _validate_field_access(reg_var, list(fields))
-                warnings.extend(field_warnings)
-            elif var_name in jinja_context:
-                error = _validate_static_field_access(var_name, fields, jinja_context)
-
-            if error:
-                if unreachable is None:
-                    unreachable = _find_unreachable_accesses(self.analysis.ast, jinja_context)
-                if (var_name, fields) in unreachable:
-                    continue
-                return Static(None), warnings, error
+        val_warnings, val_error = _validate_template_vars(
+            self.analysis,
+            jinja_context,
+            runtime_var_names,
+            runtime_var_registry,
+            evaluate_branches,
+            undefined_msg="Undefined variables in when clause",
+        )
+        warnings.extend(val_warnings)
+        if val_error:
+            return Static(None), warnings, val_error
 
         has_runtime_vars = self.analysis.uses_runtime_vars(runtime_var_names)
         has_runtime_lookups = self.analysis.uses_runtime_lookups(safe_lookup_names)
@@ -1229,14 +1196,3 @@ class PartialEvaluator:
             return Static(True), all_warnings, None
 
         return Static(None), [], RawDiagnostic(f"Can't handle when_clause {when_clause}", builtin_rules.INVALID_TASK)
-
-    def validate_template_vars(
-        self,
-        analyzed: AnalyzedValue,
-        jinja_context: dict,
-        runtime_var_names: frozenset[str],
-        role: str | None = None,
-    ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
-        warnings, error = analyzed.validate_only(runtime_var_names, {}, jinja_context, self.evaluate_branches)
-
-        return warnings, error

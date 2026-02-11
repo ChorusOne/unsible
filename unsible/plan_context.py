@@ -7,6 +7,7 @@ from typing import Any, Callable, TypeVar
 
 from jinja2 import Environment
 
+from unsible import builtin_rules
 from unsible.ansible_compat.compat_imports import load_plugin_with_compat
 from unsible.ansible_config import resolve_plugin_paths
 from unsible.lib import (
@@ -646,8 +647,6 @@ class PlanContext:
         if lookup_instance:
             result = lookup_instance.run(list(args), variables=self.build_context(), **kwargs)
             return result[0] if len(result) == 1 else result
-
-        from unsible import builtin_rules
 
         self.warn(
             f"Lookup plugin '{plugin}' not implemented",
