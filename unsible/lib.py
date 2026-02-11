@@ -13,6 +13,7 @@ from typing import Any, NotRequired, TypedDict
 
 import jinja2.filters as jinja_filters
 import jmespath
+import yaml
 from jinja2 import Environment, Undefined
 from packaging.version import Version as PEP440Version
 
@@ -301,8 +302,6 @@ def register_ansible_filters(env: Environment):
         return str(Path(path, *paths))
 
     def to_yaml_filter(x):
-        import yaml
-
         stream = io.StringIO()
         yaml.dump(x, stream)
         return stream.getvalue()
@@ -314,6 +313,7 @@ def register_ansible_filters(env: Environment):
     env.filters["to_json"] = json.dumps
     env.filters["to_nice_yaml"] = to_yaml_filter
     env.filters["to_yaml"] = to_yaml_filter
+    env.filters["from_yaml"] = yaml.safe_load
     env.filters["ipaddr"] = ipaddr_filter
     env.filters["ipv4"] = ipv4_filter
     env.filters["ipv6"] = ipv6_filter
