@@ -172,21 +172,38 @@ def _find_lookup_names(ast) -> frozenset[str]:
     return frozenset(names)
 
 
-def _iter_getattr_nodes(ast):
-    if isinstance(ast, nodes.Getattr):
+def _is_const_str_getitem(node) -> bool:
+    return isinstance(node, nodes.Getitem) and isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str)
+
+
+def _iter_access_nodes(ast):
+    if isinstance(ast, nodes.Getattr) or _is_const_str_getitem(ast):
         yield ast
-    yield from ast.find_all(nodes.Getattr)
+    for node in ast.find_all(nodes.Getattr):
+        yield node
+    for node in ast.find_all(nodes.Getitem):
+        if isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str):
+            yield node
 
 
 def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[tuple[str, tuple[str, ...]], ...]:
     accesses: list[tuple[str, tuple[str, ...]]] = []
 
-    for node in _iter_getattr_nodes(ast):
-        parts = [node.attr]
+    for node in _iter_access_nodes(ast):
+        if isinstance(node, nodes.Getattr):
+            parts = [node.attr]
+        else:
+            parts = [node.arg.value]
         current = node.node
-        while isinstance(current, nodes.Getattr):
-            parts.append(current.attr)
-            current = current.node
+        while True:
+            if isinstance(current, nodes.Getattr):
+                parts.append(current.attr)
+                current = current.node
+            elif _is_const_str_getitem(current):
+                parts.append(current.arg.value)
+                current = current.node
+            else:
+                break
         if isinstance(current, nodes.Name):
             parts.append(current.name)
             parts.reverse()
@@ -253,9 +270,9 @@ def _extract_var_names_from_node(node) -> frozenset[str]:
 
     if isinstance(node, nodes.Name):
         var_names.add(node.name)
-    elif isinstance(node, nodes.Getattr):
+    elif isinstance(node, nodes.Getattr) or _is_const_str_getitem(node):
         current: nodes.Expr = node
-        while isinstance(current, nodes.Getattr):
+        while isinstance(current, nodes.Getattr) or _is_const_str_getitem(current):
             current = current.node
         if isinstance(current, nodes.Name):
             var_names.add(current.name)
@@ -719,12 +736,12 @@ def _has_short_circuit_nodes(ast) -> bool:
 
 
 @functools.cache
-def _has_getattr_nodes(ast) -> bool:
+def _has_access_nodes(ast) -> bool:
     if ast is None:
         return False
-    if isinstance(ast, nodes.Getattr):
+    if isinstance(ast, nodes.Getattr) or _is_const_str_getitem(ast):
         return True
-    return any(_has_getattr_nodes(child) for child in ast.iter_child_nodes())
+    return any(_has_access_nodes(child) for child in ast.iter_child_nodes())
 
 
 def _find_unreachable_accesses(ast, context: dict) -> frozenset[tuple[str, tuple[str, ...]]]:
@@ -739,7 +756,7 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
     if isinstance(node, nodes.And):
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out)
-        if _has_getattr_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is False:
+        if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is False:
             out.update(_extract_accesses_from_ast(node.right, frozenset()))
             return
         if _has_short_circuit_nodes(node.right):
@@ -748,7 +765,7 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
     elif isinstance(node, nodes.Or):
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out)
-        if _has_getattr_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is True:
+        if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is True:
             out.update(_extract_accesses_from_ast(node.right, frozenset()))
             return
         if _has_short_circuit_nodes(node.right):
@@ -759,12 +776,12 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
         if _has_short_circuit_nodes(node.test):
             _collect_unreachable(node.test, context, out)
         if result is False:
-            if _has_getattr_nodes(node.expr1):
+            if _has_access_nodes(node.expr1):
                 out.update(_extract_accesses_from_ast(node.expr1, frozenset()))
             if node.expr2 is not None and _has_short_circuit_nodes(node.expr2):
                 _collect_unreachable(node.expr2, context, out)
         elif result is True:
-            if _has_getattr_nodes(node.expr2):
+            if _has_access_nodes(node.expr2):
                 out.update(_extract_accesses_from_ast(node.expr2, frozenset()))
             if _has_short_circuit_nodes(node.expr1):
                 _collect_unreachable(node.expr1, context, out)
@@ -786,7 +803,7 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
 def _mark_or_recurse(body: list, context: dict, unreachable: bool, out: set[tuple[str, tuple[str, ...]]]) -> None:
     for body_node in body:
         if unreachable:
-            if _has_getattr_nodes(body_node):
+            if _has_access_nodes(body_node):
                 out.update(_extract_accesses_from_ast(body_node, frozenset()))
         elif _has_short_circuit_nodes(body_node):
             _collect_unreachable(body_node, context, out)

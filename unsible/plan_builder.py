@@ -1,3 +1,4 @@
+import re
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -62,23 +63,28 @@ def _is_identifier_char(c: str) -> bool:
     return c.isalnum() or c == "_"
 
 
+def _build_field_access_pattern(field_access: str) -> re.Pattern[str]:
+    parts = field_access.split(".")
+    pattern = re.escape(parts[0])
+    for part in parts[1:]:
+        escaped = re.escape(part)
+        pattern += rf'(?:\.{escaped}|\["{escaped}"\]|\[\'{escaped}\'\])'
+    return re.compile(pattern)
+
+
 def _find_field_access_labels(
     lines: tuple[str, ...] | list[str],
     line_offset: int,
     field_access: str,
 ) -> tuple[Label, ...]:
+    pattern = _build_field_access_pattern(field_access)
     labels: list[Label] = []
     for i, line in enumerate(lines):
         abs_line = line_offset + i
-        col = 0
-        while True:
-            pos = line.find(field_access, col)
-            if pos == -1:
-                break
-            end = pos + len(field_access)
-            root_var = field_access.split(".")[0]
+        for m in pattern.finditer(line):
+            pos = m.start()
+            end = m.end()
             if (pos > 0 and _is_identifier_char(line[pos - 1])) or (end < len(line) and _is_identifier_char(line[end])):
-                col = end
                 continue
             labels.append(
                 Label(
@@ -88,7 +94,6 @@ def _find_field_access_labels(
                     text="invalid field access",
                 )
             )
-            col = end
     return tuple(labels)
 
 
