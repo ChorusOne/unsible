@@ -1,4 +1,5 @@
 import configparser
+import functools
 from pathlib import Path
 from typing import Optional
 
@@ -32,6 +33,7 @@ def parse_ansible_cfg(cfg_path: Path) -> dict[str, str]:
     return result
 
 
+@functools.cache
 def resolve_plugin_paths(playbook_dir: str, plugin_type: str = "filter") -> list[Path]:
     search_paths = []
 
