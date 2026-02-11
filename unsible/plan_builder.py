@@ -6,6 +6,7 @@ from typing import Any, cast
 from jinja2 import Environment
 from yaml import YAMLError
 
+from unsible.diagnostic_helpers import find_field_access_label, find_var_labels
 from unsible.errors import (
     Diagnostic,
     Err,
@@ -28,7 +29,6 @@ from unsible.partial_evaluation import (
     PartialEvaluator,
     RawDiagnostic,
     RuntimeDependent,
-    SourcePosition,
     Static,
     StaticLoop,
     TemplateInput,
@@ -59,95 +59,6 @@ from unsible.task_types import (
     ResolvedTask,
     parse_args,
 )
-
-
-def _is_identifier_char(c: str) -> bool:
-    return c.isalnum() or c == "_"
-
-
-def _scan_access_chain(line: str, start: int, num_fields: int) -> int:
-    end = start
-    for _ in range(num_fields):
-        if end >= len(line):
-            break
-        if line[end] == ".":
-            end += 1
-            while end < len(line) and _is_identifier_char(line[end]):
-                end += 1
-        elif line[end] == "[":
-            close = line.find("]", end)
-            if close == -1:
-                break
-            end = close + 1
-        else:
-            break
-    return end
-
-
-def _find_word_on_line(line: str, word: str) -> int | None:
-    col = 0
-    while True:
-        pos = line.find(word, col)
-        if pos == -1:
-            return None
-        end = pos + len(word)
-        if (pos > 0 and _is_identifier_char(line[pos - 1])) or (end < len(line) and _is_identifier_char(line[end])):
-            col = end
-            continue
-        return pos
-
-
-def _find_field_access_label(lines: list[str], chain: tuple[SourcePosition, ...]) -> Label | None:
-    bad = chain[-1]
-    bad_line = lines[bad.lineno - 1]
-
-    if all(p.lineno == chain[0].lineno for p in chain):
-        root = chain[0].name
-        pos = _find_word_on_line(bad_line, root)
-        if pos is None:
-            return None
-        end = _scan_access_chain(bad_line, pos + len(root), len(chain) - 1)
-        return Label(line=bad.lineno - 1, col=pos, end_col=end, text="invalid field access")
-
-    pos = _find_word_on_line(bad_line, bad.name)
-    if pos is None:
-        return None
-    return Label(line=bad.lineno - 1, col=pos, end_col=pos + len(bad.name), text="invalid field access")
-
-
-def _find_var_labels(
-    lines: tuple[str, ...] | list[str],
-    line_offset: int,
-    undefined_vars: frozenset[str],
-    restrict_to_lines: frozenset[int] | None = None,
-) -> tuple[Label, ...]:
-    labels: list[Label] = []
-    for var in sorted(undefined_vars):
-        for i, line in enumerate(lines):
-            abs_line = line_offset + i
-            if restrict_to_lines is not None and abs_line not in restrict_to_lines:
-                continue
-            col = 0
-            while True:
-                pos = line.find(var, col)
-                if pos == -1:
-                    break
-                end = pos + len(var)
-                if (pos > 0 and _is_identifier_char(line[pos - 1])) or (
-                    end < len(line) and _is_identifier_char(line[end])
-                ):
-                    col = end
-                    continue
-                labels.append(
-                    Label(
-                        line=abs_line,
-                        col=pos,
-                        end_col=end,
-                        text="undefined variable",
-                    )
-                )
-                col = end
-    return tuple(labels)
 
 
 def _when_clause_lines(
@@ -1060,7 +971,7 @@ class PlanBuilder:
             return PlanError.from_task_def(error.message, task_def)
 
         source_lines = task_def._raw_dict.source_lines
-        labels = _find_var_labels(source_lines, task_def._raw_dict.mark.line, error.vars, restrict_to_lines)
+        labels = find_var_labels(source_lines, task_def._raw_dict.mark.line, error.vars, restrict_to_lines)
         if not labels:
             return PlanError.from_task_def(error.message, task_def)
 
@@ -1122,9 +1033,9 @@ class PlanBuilder:
             j2_lines = j2_text.splitlines()
 
             if isinstance(error, UndefinedVarDiagnostic):
-                labels = _find_var_labels(j2_lines, 0, error.vars)
+                labels = find_var_labels(j2_lines, 0, error.vars)
             elif isinstance(error, InvalidFieldDiagnostic):
-                label = _find_field_access_label(j2_lines, error.chain)
+                label = find_field_access_label(j2_lines, error.chain, "invalid field access")
                 labels = (label,) if label else ()
             else:
                 return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
