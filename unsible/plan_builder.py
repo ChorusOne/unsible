@@ -123,11 +123,11 @@ class ExecutionPlan:
 
 
 class HandlerRegistry:
-    def __init__(self):
+    def __init__(self) -> None:
         self.handlers: dict[str, HandlerTaskDef] = {}
         self.listen_topics: dict[str, list[HandlerTaskDef]] = {}
 
-    def register(self, handler_def: HandlerTaskDef):
+    def register(self, handler_def: HandlerTaskDef) -> None:
         self.handlers[handler_def.name] = handler_def
 
         if handler_def.listen:
@@ -197,19 +197,19 @@ class PlanBuilder:
             self.handler_registry.register(handler_def)
 
     @property
-    def host(self):
+    def host(self) -> str:
         return self.ctx.host
 
     @property
-    def playbook_dir(self):
+    def playbook_dir(self) -> str:
         return self.ctx.playbook_dir
 
     @property
-    def jinja_env(self):
+    def jinja_env(self) -> Environment:
         return self.ctx.jinja_env
 
     @property
-    def check_mode(self):
+    def check_mode(self) -> bool:
         return self.ctx.check_mode
 
     def warn(self, message: str, rule: Rule, task_def: TaskDef | HandlerTaskDef):
@@ -395,7 +395,7 @@ class PlanBuilder:
     def _process_with_loop(
         self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
     ) -> Result[list[ResolvedTask]]:
-        analyzed_loop = task_def.loop
+        analyzed_loop: StaticLoop | TemplateListLoop | None = task_def.loop
         loop_var = task_def.loop_var
         task_vars_dict = task_def.vars
 
@@ -425,22 +425,38 @@ class PlanBuilder:
         if task_def.register and len(loop_items) == 0:
             self.ctx.register_static_var_global(task_def.register, {"results": [], "changed": False})
 
-        results = []
+        results: list[ResolvedTask] = []
         for item in loop_items:
-            with self.ctx.scoped(vars={loop_var: item}):
-                vars_result = self._evaluate_vars_dict(task_vars_dict, task_def)
-                if isinstance(vars_result, Err):
-                    return vars_result
-
-                with self.ctx.scoped(vars=vars_result.value) if vars_result.value else nullcontext():
-                    single_result = self._evaluate_condition_and_execute(stripped_task_def, analyzed_when)
-                    if single_result is None:
-                        continue
-                    if isinstance(single_result, Err):
-                        return single_result
-                    results.extend(single_result.value)
+            iteration_result = self._process_static_loop_iteration(
+                stripped_task_def, item, loop_var, task_vars_dict, analyzed_when
+            )
+            if isinstance(iteration_result, Err):
+                return iteration_result
+            if iteration_result.value is not None:
+                results.extend(iteration_result.value)
 
         return Ok(results)
+
+    def _process_static_loop_iteration(
+        self,
+        stripped_task_def: TaskDef,
+        item: Any,
+        loop_var: str,
+        task_vars_dict: dict,
+        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+    ) -> Result[list[ResolvedTask] | None]:
+        with self.ctx.scoped(vars={loop_var: item}):
+            vars_result = self._evaluate_vars_dict(task_vars_dict, stripped_task_def)
+            if isinstance(vars_result, Err):
+                return vars_result
+
+            with self.ctx.scoped(vars=vars_result.value) if vars_result.value else nullcontext():
+                single_result = self._evaluate_condition_and_execute(stripped_task_def, analyzed_when)
+                if single_result is None:
+                    return Ok(None)
+                if isinstance(single_result, Err):
+                    return single_result
+                return Ok(single_result.value)
 
     def _process_template_list_loop(
         self,
@@ -951,7 +967,7 @@ class PlanBuilder:
         self, value: TemplateInput | AnalyzedModuleArgs, task_def: TaskDef | HandlerTaskDef
     ) -> Result[EvalResult]:
         jinja_context = self.ctx.build_context()
-        runtime_var_names = set(self.ctx.runtime_vars.keys())
+        runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
 
         eval_result, warnings, error = self.evaluator.evaluate_template(
@@ -970,7 +986,7 @@ class PlanBuilder:
         self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]", task_def: TaskDef
     ) -> Result[EvalResult]:
         jinja_context = self.ctx.build_context()
-        runtime_var_names = set(self.ctx.runtime_vars.keys())
+        runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
 
         eval_result, warnings, error = self.evaluator.evaluate_condition(
@@ -990,7 +1006,7 @@ class PlanBuilder:
         self, analyzed: AnalyzedValue, source_path: Path, task_def: TaskDef
     ) -> PlanError | None:
         jinja_context = self.ctx.build_context()
-        runtime_var_names = set(self.ctx.runtime_vars.keys())
+        runtime_var_names = frozenset(self.ctx.runtime_vars)
 
         warnings, error = self.evaluator.validate_template_vars(
             analyzed, jinja_context, runtime_var_names, self.ctx.role

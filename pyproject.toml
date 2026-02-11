@@ -34,6 +34,7 @@ dev = [
     "ruff",
     "types-jmespath",
     "types-PyYAML",
+    "types-setuptools",
 ]
 
 [tool.setuptools.packages.find]

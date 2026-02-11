@@ -2,7 +2,7 @@ import copy
 import functools
 import traceback
 from dataclasses import dataclass, field
-from typing import Any, TypeAlias, TypeVar
+from typing import Any, Generic, TypeAlias, TypeVar
 
 from jinja2 import Environment, meta, nodes
 from jinja2.utils import consume
@@ -18,6 +18,7 @@ from unsible.marked_yaml import MarkedDict, MarkedInt, MarkedStr
 from unsible.modules import MODULE_RETURN_TYPES
 from unsible.rule import Rule
 
+T = TypeVar("T")
 RawT = TypeVar("RawT", bound="MarkedDict | list")
 
 Scalar: TypeAlias = int | bool | float | None
@@ -123,13 +124,18 @@ def analyze_template(template: str, is_expression: bool = False) -> "TemplateAna
     expr_node = _extract_expr_node_from_template_ast(ast)
     lookup_names = _find_lookup_names(ast)
 
+    # FIXME: make compilation lazy or avoid it in lint mode
+    compiled_template = JINJA_ENV.compile(ast)
+    compiled_expression = _compile_expr_node(expr_node) if expr_node is not None else None
+
     return TemplateAnalysis(
         ast=ast,
         all_vars=frozenset(all_vars),
         set_vars=frozenset(set_vars),
         var_accesses=var_accesses,
         has_templates=True,
-        _expr_node=expr_node,
+        compiled_template=compiled_template,
+        compiled_expression=compiled_expression,
         lookup_names=lookup_names,
     )
 
@@ -232,29 +238,11 @@ class TemplateAnalysis:
     set_vars: frozenset[str]
     var_accesses: tuple[tuple[str, tuple[str, ...]], ...]
     has_templates: bool
-    _expr_node: Any = field(default=None, repr=False)
+    compiled_template: Any = field(default=None, repr=False)
+    compiled_expression: Any = field(default=None, repr=False)
     lookup_names: frozenset[str] = frozenset()
 
-    @property
-    def compiled_template(self) -> Any:
-        try:
-            return object.__getattribute__(self, "_compiled_template")
-        except AttributeError:
-            code = JINJA_ENV.compile(self.ast) if self.ast is not None else None
-            object.__setattr__(self, "_compiled_template", code)
-            return code
-
-    @property
-    def compiled_expression(self) -> Any:
-        try:
-            return object.__getattribute__(self, "_compiled_expression")
-        except AttributeError:
-            expr_node = self._expr_node
-            code = _compile_expr_node(expr_node) if expr_node is not None else None
-            object.__setattr__(self, "_compiled_expression", code)
-            return code
-
-    def uses_runtime_vars(self, runtime_names: set[str]) -> bool:
+    def uses_runtime_vars(self, runtime_names: frozenset[str]) -> bool:
         return bool(self.all_vars & runtime_names)
 
     def uses_runtime_lookups(self, safe_lookup_names: frozenset[str]) -> bool:
@@ -320,7 +308,7 @@ class AnalyzedValue:
 
     def validate_only(
         self,
-        available_vars: set[str],
+        available_vars: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         context: dict[str, Any],
         evaluate_branches: bool,
@@ -333,7 +321,7 @@ class AnalyzedValue:
         optional_vars = _find_all_optional_vars(self.analysis.ast, context, evaluate_branches)
 
         required_vars = self.analysis.all_vars - optional_vars
-        undefined_vars = required_vars - context.keys() - available_vars
+        undefined_vars = required_vars - frozenset(context) - available_vars
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             msg = f"Undefined variables: {sorted(undefined_vars)}"
@@ -353,7 +341,7 @@ class AnalyzedValue:
         self,
         jinja_env: Environment,
         jinja_context: dict[str, Any],
-        runtime_var_names: set[str],
+        runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
@@ -366,7 +354,7 @@ class AnalyzedValue:
         optional_vars = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
 
         required_vars = self.analysis.all_vars - optional_vars
-        undefined_vars = required_vars - jinja_context.keys() - runtime_var_names
+        undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             msg = f"Undefined variables: {sorted(undefined_vars)}"
@@ -427,7 +415,7 @@ class AnalyzedCondition:
         self,
         jinja_env: Environment,
         jinja_context: dict[str, Any],
-        runtime_var_names: set[str],
+        runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
@@ -438,7 +426,7 @@ class AnalyzedCondition:
 
         optional_vars = _find_all_optional_vars(self.analysis.ast, jinja_context, evaluate_branches)
         required_vars = self.analysis.all_vars - optional_vars
-        undefined_vars = required_vars - jinja_context.keys() - runtime_var_names
+        undefined_vars = required_vars - frozenset(jinja_context) - runtime_var_names
         if undefined_vars:
             fvars = frozenset(undefined_vars)
             return (
@@ -562,7 +550,7 @@ def _evaluate_leaves(
     leaves: dict[tuple[str | int, ...], AnalyzedLeaf],
     jinja_env: Environment,
     jinja_context: dict[str, Any],
-    runtime_var_names: set[str],
+    runtime_var_names: frozenset[str],
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
     safe_lookup_names: frozenset[str] = frozenset(),
@@ -636,7 +624,7 @@ class AnalyzedStructure(Generic[RawT]):
         self,
         jinja_env: Environment,
         jinja_context: dict[str, Any],
-        runtime_var_names: set[str],
+        runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
@@ -837,7 +825,7 @@ def _try_evaluate_condition_static(test_node, context: dict) -> bool | None:
 def _partial_eval_node(
     node,
     context: dict,
-    runtime_var_names: set[str],
+    runtime_var_names: frozenset[str],
     jinja_env: Environment,
     safe_lookup_names: frozenset[str] = frozenset(),
 ) -> bool | None:
@@ -918,7 +906,7 @@ def _try_evaluate_condition_node(test_node, context: dict, jinja_env: Environmen
             optional_vars.update(child_vars)
 
     required_vars = node_vars - optional_vars
-    missing_vars = required_vars - set(context.keys())
+    missing_vars = required_vars - frozenset(context)
     if missing_vars:
         return None
 
@@ -951,7 +939,7 @@ class PartialEvaluator:
         self,
         value: TemplateInput | AnalyzedModuleArgs,
         jinja_context: dict,
-        runtime_var_names: set[str],
+        runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
@@ -984,7 +972,7 @@ class PartialEvaluator:
         self,
         when_clause: "AnalyzedCondition | bool | list[AnalyzedCondition]",
         jinja_context: dict,
-        runtime_var_names: set[str],
+        runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
     ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
@@ -1031,7 +1019,7 @@ class PartialEvaluator:
         self,
         analyzed: AnalyzedValue,
         jinja_context: dict,
-        runtime_var_names: set[str],
+        runtime_var_names: frozenset[str],
         role: str | None = None,
     ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
         warnings, error = analyzed.validate_only(runtime_var_names, {}, jinja_context, self.evaluate_branches)

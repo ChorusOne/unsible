@@ -479,7 +479,7 @@ class PlanContext:
         analyzed = AnalyzedValue.from_string(value)
         if not analyzed.analysis.has_templates:
             return value
-        if analyzed.analysis.uses_runtime_vars(set(self.runtime_vars.keys())):
+        if analyzed.analysis.uses_runtime_vars(frozenset(self.runtime_vars)):
             return value
         if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
             return value
@@ -496,7 +496,7 @@ class PlanContext:
             if not analyzed.analysis.has_templates:
                 return value
 
-            runtime_var_names = set(self._runtime_var_registry.keys())
+            runtime_var_names = frozenset(self._runtime_var_registry)
             if analyzed.analysis.uses_runtime_vars(runtime_var_names):
                 return value
             if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
