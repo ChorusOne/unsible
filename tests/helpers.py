@@ -2,7 +2,12 @@ from yaml import Mark
 
 from unsible.errors import Result
 from unsible.plan_builder import PlanBuilder
-from unsible.plan_context import PlanContext, _scan_var_deps, scan_shared_var_deps
+from unsible.plan_context import (
+    PlanContext,
+    _scan_var_deps,
+    make_jinja_env,
+    scan_shared_var_deps,
+)
 from unsible.resolver import PlayResolver
 from unsible.task_def import parse_tasks, set_source_file_recursive
 from unsible.yaml import MarkedDict, MarkedInt, MarkedStr
@@ -43,6 +48,7 @@ def make_builder(
     shared = scan_shared_var_deps(group_vars, extra_vars)
     host_dep = _scan_var_deps(host_vars.get(host, {}))
     merged = ({**shared[0], **host_dep[0]}, shared[1] | host_dep[1])
+    jinja_env = make_jinja_env(playbook_dir)
     return PlanBuilder(
         host,
         host_vars,
@@ -55,6 +61,7 @@ def make_builder(
         lints,
         inventory_dir,
         merged,
+        jinja_env,
         **kwargs,
     )
 
@@ -74,6 +81,7 @@ def make_context(
     shared = scan_shared_var_deps(group_vars, extra_vars)
     host_dep = _scan_var_deps(host_vars.get(host, {}))
     merged = ({**shared[0], **host_dep[0]}, shared[1] | host_dep[1])
+    jinja_env = make_jinja_env(playbook_dir)
     return PlanContext(
         host,
         host_vars,
@@ -86,6 +94,7 @@ def make_context(
         safe_lookup_plugins,
         inventory_dir,
         merged,
+        jinja_env,
     )
 
 

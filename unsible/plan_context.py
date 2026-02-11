@@ -92,13 +92,39 @@ def scan_shared_var_deps(*var_dicts: dict[str, Any]) -> ScannedVarDeps:
     return _scan_var_deps(merged)
 
 
+def make_jinja_env(playbook_dir: str) -> Environment:
+    env = Environment(undefined=AnsibleUndefined)
+    register_ansible_filters(env)
+    for plugin_dir in resolve_plugin_paths(playbook_dir, "filter"):
+        for py_file in plugin_dir.glob("*.py"):
+            if py_file.name.startswith("_"):
+                continue
+            module_name = f"unsible_filter_{py_file.stem}"
+            try:
+                module = load_plugin_with_compat(py_file, module_name)
+                if module and hasattr(module, "FilterModule"):
+                    filter_module = module.FilterModule()
+                    filters = filter_module.filters()
+                    env.filters.update(filters)
+                    JINJA_ENV.filters.update(filters)
+            except Exception as e:
+                print(f"Warning: Failed to load filter plugin {py_file}: {e}", file=sys.stderr)
+    return env
+
+
 class InventoryCache:
     def __init__(self, all_group_vars: dict, extra_vars: dict) -> None:
         self._base_deps: ScannedVarDeps = scan_shared_var_deps(all_group_vars, extra_vars)
+        self._jinja_envs: dict[str, Environment] = {}
         self._play_deps: ScannedVarDeps = ({}, set())
         self._play_var_keys: frozenset[str] = frozenset()
         self._host_inv_deps: dict[str, ScannedVarDeps] = {}
         self._host_scanned_keys: dict[str, set[str]] = {}
+
+    def get_jinja_env(self, playbook_dir: str) -> Environment:
+        if playbook_dir not in self._jinja_envs:
+            self._jinja_envs[playbook_dir] = make_jinja_env(playbook_dir)
+        return self._jinja_envs[playbook_dir]
 
     def prepare_play(self, play_vars: dict) -> None:
         self._play_var_keys = frozenset(play_vars.keys())
@@ -141,6 +167,7 @@ class PlanContext:
         safe_lookup_plugins: frozenset[str],
         inventory_dir: str,
         shared_var_deps: ScannedVarDeps,
+        jinja_env: Environment,
     ):
         self.host = host
         self.playbook_dir = playbook_dir
@@ -153,15 +180,14 @@ class PlanContext:
 
         resolved_host_vars = host_vars.get(host, {})
 
-        self.jinja_env = Environment(undefined=AnsibleUndefined)
+        self.jinja_env = jinja_env
         self._jinja_globals = {
+            **self.jinja_env.globals,
             "lookup": self._make_lookup_function(),
             "query": self._make_query_function(),
             "q": self._make_query_function(),
             "omit": UnsibleOmit(),
         }
-        register_ansible_filters(self.jinja_env)
-        self._load_filter_plugins()
 
         self._lookup_plugin_cache: dict[tuple[str, str | None], Any] = {}
         self._mutation_gen: int = 0
@@ -500,25 +526,6 @@ class PlanContext:
 
         else:
             return value
-
-    def _load_filter_plugins(self):
-        search_paths = resolve_plugin_paths(self.playbook_dir, "filter")
-
-        for plugin_dir in search_paths:
-            for py_file in plugin_dir.glob("*.py"):
-                if py_file.name.startswith("_"):
-                    continue
-
-                module_name = f"unsible_filter_{py_file.stem}"
-                try:
-                    module = load_plugin_with_compat(py_file, module_name)
-                    if module and hasattr(module, "FilterModule"):
-                        filter_module = module.FilterModule()
-                        filters = filter_module.filters()
-                        self.jinja_env.filters.update(filters)
-                        JINJA_ENV.filters.update(filters)
-                except Exception as e:
-                    print(f"Warning: Failed to load filter plugin {py_file}: {e}", file=sys.stderr)
 
     def _make_lookup_function(self):
         def lookup(plugin: str, *args, **kwargs):

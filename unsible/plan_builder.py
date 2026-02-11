@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from jinja2 import Environment
 from yaml import YAMLError
 
 from unsible.errors import (
@@ -162,6 +163,7 @@ class PlanBuilder:
         lints: list[LintFn],
         inventory_dir: str,
         shared_var_deps: ScannedVarDeps,
+        jinja_env: Environment,
         evaluate_branches: bool = True,
         play_handlers: list[HandlerTaskDef] | None = None,
     ):
@@ -187,6 +189,7 @@ class PlanBuilder:
             safe_lookup_plugins=safe_lookup_plugins,
             inventory_dir=inventory_dir,
             shared_var_deps=shared_var_deps,
+            jinja_env=jinja_env,
         )
         self.evaluator = PartialEvaluator(self.ctx.jinja_env, evaluate_branches, self.ctx.safe_lookup_names)
 
