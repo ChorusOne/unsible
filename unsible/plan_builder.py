@@ -275,16 +275,20 @@ class PlanBuilder:
             analyzed_when = task_def.when
 
             if has_loop:
-                when_vars = self._get_when_vars(analyzed_when)
+                when_conditions = analyzed_when if isinstance(analyzed_when, list) else [analyzed_when]
 
-                if task_def.loop_var not in when_vars:
-                    cond_result = self._evaluate_condition(analyzed_when, task_def)
-                    if (
-                        isinstance(cond_result, Ok)
-                        and isinstance(cond_result.value, Static)
-                        and cond_result.value.value is False
-                    ):
+                for condition in when_conditions:
+                    if condition is False:
                         return Ok([])
+                    if isinstance(condition, AnalyzedCondition):
+                        if task_def.loop_var not in condition.analysis.all_vars:
+                            cond_result = self._evaluate_condition(condition, task_def)
+                            if (
+                                isinstance(cond_result, Ok)
+                                and isinstance(cond_result.value, Static)
+                                and cond_result.value.value is False
+                            ):
+                                return Ok([])
 
                 return self._process_with_loop(task_def, analyzed_when)
 
