@@ -13,7 +13,6 @@ from typing import Any, NotRequired, TypedDict
 
 import jinja2.filters as jinja_filters
 import jmespath
-import jmespath.functions
 from jinja2 import Environment, Undefined
 from packaging.version import Version as PEP440Version
 

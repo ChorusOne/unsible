@@ -1,7 +1,7 @@
 import pytest
 
 from tests.helpers import build_from_dicts, make_builder, make_context
-from unsible.errors import Err, Ok
+from unsible.errors import Ok
 
 
 @pytest.fixture

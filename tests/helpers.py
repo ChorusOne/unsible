@@ -1,7 +1,6 @@
 from yaml import Mark
 
 from unsible.errors import Result
-from unsible.lints import ALL_LINTS
 from unsible.plan_builder import PlanBuilder
 from unsible.plan_context import PlanContext, _scan_var_deps, scan_shared_var_deps
 from unsible.resolver import PlayResolver

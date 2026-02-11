@@ -31,7 +31,7 @@ from unsible.partial_evaluation import (
     TemplateListLoop,
     is_static_value,
 )
-from unsible.plan_context import PlanContext, ScannedVarDeps, scan_shared_var_deps
+from unsible.plan_context import PlanContext, ScannedVarDeps
 from unsible.resolver import load_and_resolve_include, resolve_tasks_path
 from unsible.rule import Rule
 from unsible.task_def import (

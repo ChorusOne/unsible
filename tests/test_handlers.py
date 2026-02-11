@@ -1,21 +1,16 @@
-import os
-
 import pytest
 from yaml import Mark
 
 from tests.helpers import _mark_recursive, build_from_dicts, make_builder
-from unsible.errors import Err, Ok
+from unsible.errors import Ok
 from unsible.plan_builder import HandlerRegistry, PlanBuilder
 from unsible.task_def import (
     HandlerTaskDef,
     IncludeRoleDef,
-    parse_handler_def,
     parse_handlers,
-    set_source_file_recursive,
 )
 from unsible.task_types import ResolvedHandler
 from unsible.validation_runner import parse_playbook_plays
-from unsible.yaml import MarkedDict, MarkedStr
 
 _DUMMY_MARK = Mark("test", 0, 0, 0, None, 0)
 

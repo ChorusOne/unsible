@@ -1,7 +1,7 @@
 import yaml
 
 from tests.helpers import build_from_dicts, make_builder
-from unsible.errors import Err, Ok
+from unsible.errors import Ok
 
 
 def test_service_facts_registers_services_var():

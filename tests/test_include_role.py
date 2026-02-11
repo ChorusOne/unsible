@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from tests.helpers import build_from_dicts, make_builder
-from unsible.errors import Err, Ok
+from unsible.errors import Ok
 
 
 @pytest.fixture
