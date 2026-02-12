@@ -233,7 +233,7 @@ def load_yaml_all(file_path: Path) -> list[Any]:
 @functools.cache
 def load_yaml_vars_file_normalized(file_path: Path) -> Any:
     with file_path.open() as f:
-        return pyyaml.load(f, Loader=UnsibleLoader)
+        return pyyaml.load(f, Loader=pyyaml.CSafeLoader)
 
 
 @functools.cache
