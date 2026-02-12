@@ -121,12 +121,14 @@ def list_lints() -> list[tuple[str, str]]:
         jinja_set,
         key_order,
         no_jinja_when,
+        no_vars_access,
         risky_file_permissions,
         risky_octal,
     )
 
     rules: list[Rule] = [
         no_jinja_when.RULE,
+        no_vars_access.RULE,
         risky_octal.RULE,
         risky_file_permissions.RULE,
         key_order.RULE,

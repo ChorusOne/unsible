@@ -34,6 +34,12 @@ INVALID_TASK = Rule(
     description="Task configuration is invalid",
 )
 
+INVALID_FIELD = Rule(
+    id="invalid-field",
+    severity=Severity.ERROR,
+    description="Accessing a non-existent field on a variable",
+)
+
 STATIC_FAILURE = Rule(
     id="static-failure",
     severity=Severity.ERROR,

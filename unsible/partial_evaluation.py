@@ -893,7 +893,7 @@ def _validate_static_field_access(
                 dotted = ".".join(p.name for p in chain)
                 available = sorted(current.keys()) if current else []
                 msg = f"Invalid field access: {dotted}. Field '{field}' does not exist. Available fields: {available}"
-                return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain)
+                return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_FIELD, chain)
             current = current[field]
         elif isinstance(current, list):
             if field in _LIST_METHODS:
@@ -901,7 +901,7 @@ def _validate_static_field_access(
             chain = positions[: i + 2]
             dotted = ".".join(p.name for p in chain)
             msg = f"Invalid field access: {dotted}. Cannot access field '{field}' on a list"
-            return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, chain)
+            return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_FIELD, chain)
         else:
             return None
 
@@ -937,7 +937,7 @@ def _validate_field_access(
     if first_field not in allowed_fields:
         dotted = ".".join(p.name for p in positions)
         msg = f"Invalid field access: {dotted}. Module '{reg_var.module}' only returns: {sorted(allowed_fields)}"
-        return warnings, InvalidFieldDiagnostic(msg, builtin_rules.INVALID_TASK, positions)
+        return warnings, InvalidFieldDiagnostic(msg, builtin_rules.INVALID_FIELD, positions)
     return warnings, None
 
 
