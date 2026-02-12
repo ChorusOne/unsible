@@ -3,11 +3,17 @@ from dataclasses import dataclass
 from typing import Generator, Iterator
 
 from unsible.errors import Diagnostic, Err, Ok
-from unsible.inventory import Inventory, get_merged_host_vars, match_host_pattern
+from unsible.inventory import (
+    Inventory,
+    _merge_vars,
+    get_host_groups,
+    get_merged_host_vars,
+    match_host_pattern,
+)
 from unsible.lints import LintFn
 from unsible.plan_builder import ExecutionPlan, PlanBuilder
 from unsible.plan_context import InventoryCache
-from unsible.play import Play, parse_playbook
+from unsible.play import Play, load_role_group_defaults, parse_playbook
 from unsible.resolver import PlayResolver
 from unsible.task_def import (
     HandlerTaskDef,
@@ -93,8 +99,23 @@ def prepare_play(play: ParsedPlay, inv: Inventory, extra_vars: dict = {}) -> Pre
         return None
 
     host_vars = {}
+    hb = inv.hash_behaviour
     for host in play_hosts:
-        host_vars[host] = get_merged_host_vars(inv, host, play.play.vars, play.playbook_dir)
+        per_host_play_vars = play.play.vars
+
+        if play.play.roles:
+            host_groups = [g for g in get_host_groups(inv, host) if g != "all"]
+            if host_groups:
+                group_defaults: dict = {}
+                for role_name in play.play.roles:
+                    gd = load_role_group_defaults(role_name, play.playbook_dir, host_groups, hb)
+                    group_defaults = _merge_vars(group_defaults, gd, hb)
+
+                if group_defaults:
+                    per_host_defaults = _merge_vars(play.play.role_defaults, group_defaults, hb)
+                    per_host_play_vars = _merge_vars(per_host_defaults, play.play.vars_over_defaults, hb)
+
+        host_vars[host] = get_merged_host_vars(inv, host, per_host_play_vars, play.playbook_dir)
 
     combined_group_vars = {**inv.group_vars.get("all", {}), **play.play.vars}
 

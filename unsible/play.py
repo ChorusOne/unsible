@@ -84,6 +84,9 @@ class Play:
     tasks: list[MarkedDict]
     handlers: list[MarkedDict]
     vars: dict
+    roles: list[str] = field(default_factory=list)
+    role_defaults: dict = field(default_factory=dict)
+    vars_over_defaults: dict = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
     serial: int | None = None
 
@@ -99,7 +102,15 @@ class Play:
         else:
             hosts = []
 
-        play_vars = {}
+        cfg_path = find_ansible_cfg(playbook_dir)
+        hash_behaviour = HashBehaviour.REPLACE
+        if cfg_path:
+            cfg = parse_ansible_cfg(cfg_path)
+            if "hash_behaviour" in cfg and cfg["hash_behaviour"] == "merge":
+                hash_behaviour = HashBehaviour.MERGE
+
+        role_defaults_merged = {}
+        vars_over_defaults = {}
         resolved_roles = []
 
         if "roles" in play_dict:
@@ -108,16 +119,9 @@ class Play:
                 role_list = [role_list]
             resolved_roles = resolve_role_dependencies(role_list, playbook_dir)
 
-            cfg_path = find_ansible_cfg(playbook_dir)
-            hash_behaviour = HashBehaviour.REPLACE
-            if cfg_path:
-                cfg = parse_ansible_cfg(cfg_path)
-                if "hash_behaviour" in cfg and cfg["hash_behaviour"] == "merge":
-                    hash_behaviour = HashBehaviour.MERGE
-
             for role_name, when_cond, metadata in resolved_roles:
-                role_defaults = load_role_defaults(role_name, playbook_dir)
-                play_vars = _merge_vars(play_vars, role_defaults, hash_behaviour)
+                rd = load_role_defaults(role_name, playbook_dir, hash_behaviour)
+                role_defaults_merged = _merge_vars(role_defaults_merged, rd, hash_behaviour)
 
         if "vars_files" in play_dict:
             vars_files = play_dict["vars_files"]
@@ -129,14 +133,16 @@ class Play:
                 if os.path.exists(vars_file_path):
                     vars_data = load_yaml_vars_file(vars_file_path)
                     if vars_data:
-                        play_vars = _merge_vars(play_vars, vars_data, hash_behaviour)
+                        vars_over_defaults = _merge_vars(vars_over_defaults, vars_data, hash_behaviour)
 
         for role_name, when_cond, metadata in resolved_roles:
             role_vars = load_role_vars(role_name, playbook_dir)
-            play_vars = _merge_vars(play_vars, role_vars, hash_behaviour)
+            vars_over_defaults = _merge_vars(vars_over_defaults, role_vars, hash_behaviour)
 
         if "vars" in play_dict:
-            play_vars = _merge_vars(play_vars, play_dict["vars"], hash_behaviour)
+            vars_over_defaults = _merge_vars(vars_over_defaults, play_dict["vars"], hash_behaviour)
+
+        play_vars = _merge_vars(role_defaults_merged, vars_over_defaults, hash_behaviour)
 
         tags = play_dict.get("tags", [])
         if isinstance(tags, str):
@@ -172,8 +178,19 @@ class Play:
             set_source_file_recursive(raw_handlers, playbook_filename)
             play_handlers.extend(raw_handlers)
 
+        role_names = [r[0] for r in resolved_roles]
+
         return Play(
-            name=name, hosts=hosts, tasks=play_tasks, handlers=play_handlers, vars=play_vars, tags=tags, serial=serial
+            name=name,
+            hosts=hosts,
+            tasks=play_tasks,
+            handlers=play_handlers,
+            vars=play_vars,
+            roles=role_names,
+            role_defaults=role_defaults_merged,
+            vars_over_defaults=vars_over_defaults,
+            tags=tags,
+            serial=serial,
         )
 
 
@@ -189,10 +206,23 @@ def find_role_base(playbook_dir: str) -> str | None:
     return None
 
 
-def load_role_defaults(role_name: str, playbook_dir: str = ".") -> dict:
+def load_role_defaults(
+    role_name: str, playbook_dir: str = ".", hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
+) -> dict:
     role_base = find_role_base(playbook_dir)
     if not role_base:
         return {}
+
+    main_dir = os.path.join(role_base, role_name, "defaults", "main")
+    if os.path.isdir(main_dir):
+        merged: dict = {}
+        for entry in sorted(os.listdir(main_dir)):
+            if not entry.endswith((".yml", ".yaml")):
+                continue
+            var_data = load_yaml_vars_file(os.path.join(main_dir, entry))
+            if var_data:
+                merged = _merge_vars(merged, var_data, hash_behaviour)
+        return merged
 
     for ext in "yml", "yaml":
         defaults_path = os.path.join(role_base, role_name, "defaults", f"main.{ext}")
@@ -201,6 +231,30 @@ def load_role_defaults(role_name: str, playbook_dir: str = ".") -> dict:
             return var_data if var_data else {}
 
     return {}
+
+
+def load_role_group_defaults(
+    role_name: str, playbook_dir: str, group_names: list[str], hash_behaviour: HashBehaviour
+) -> dict:
+    role_base = find_role_base(playbook_dir)
+    if not role_base:
+        return {}
+
+    defaults_dir = os.path.join(role_base, role_name, "defaults")
+    if not os.path.isdir(defaults_dir):
+        return {}
+
+    merged: dict = {}
+    for group_name in group_names:
+        for ext in ("yml", "yaml"):
+            path = os.path.join(defaults_dir, f"{group_name}.{ext}")
+            if os.path.exists(path):
+                data = load_yaml_vars_file(path)
+                if data:
+                    merged = _merge_vars(merged, data, hash_behaviour)
+                break
+
+    return merged
 
 
 def load_role_vars(role_name: str, playbook_dir: str = ".") -> dict:
