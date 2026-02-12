@@ -11,8 +11,8 @@ from unsible.diagnostic_helpers import find_field_access_label, find_var_labels
 from unsible.errors import (
     Diagnostic,
     Err,
+    FileNote,
     Label,
-    Note,
     Ok,
     Result,
     TaskLocation,
@@ -1094,7 +1094,7 @@ class PlanBuilder:
             if not labels:
                 return Diagnostic.from_task_def(f"{error.message} (in template {source_path})", error.rule, task_def)
 
-            notes: tuple[Note, ...] = ()
+            notes: tuple[FileNote, ...] = ()
             task_start = task_def._raw_dict.mark.line if task_def._raw_dict.mark else 0
             src_val = None
             assert isinstance(task_def, TemplateTaskDef)
@@ -1109,7 +1109,7 @@ class PlanBuilder:
                     text="this template",
                 )
                 notes = (
-                    Note(
+                    FileNote(
                         header="from this task:",
                         file_path=task_def.source_file,
                         line_start=task_start,

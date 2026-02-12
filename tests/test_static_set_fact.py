@@ -82,7 +82,7 @@ def test_set_fact_with_when_false_not_accumulated(builder):
 
     # Plan fails because 'value' is never defined (set_fact was skipped)
     assert isinstance(result, Err)
-    assert "value" in format_basic(result.error, "localhost")
+    assert "value" in format_basic(result.error)
 
 
 def test_set_fact_with_filters(builder):

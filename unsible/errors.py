@@ -85,11 +85,14 @@ class TaskLocation:
 
 
 @dataclass(frozen=True, slots=True)
-class Note:
+class FileNote:
     header: str
     file_path: str
     line_start: int
     labels: tuple[Label, ...] = ()
+
+
+Note = FileNote | str
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,7 +119,7 @@ class Diagnostic:
     labels: tuple[Label, ...] = ()
     insertions: tuple[Insertion, ...] = ()
     notes: tuple[Note, ...] = ()
-    help: str | None = None
+    host: str | None = None
 
     @property
     def severity(self) -> "Severity":
@@ -131,7 +134,6 @@ class Diagnostic:
         labels: tuple[Label, ...] = (),
         insertions: tuple[Insertion, ...] = (),
         notes: tuple[Note, ...] = (),
-        help: str | None = None,
     ) -> "Diagnostic":
         return cls(
             message=message,
@@ -140,7 +142,6 @@ class Diagnostic:
             labels=labels,
             insertions=insertions,
             notes=notes,
-            help=help,
         )
 
 
@@ -183,25 +184,28 @@ def _format_notes_basic(notes: tuple[Note, ...]) -> str:
         return ""
     parts: list[str] = []
     for note in notes:
-        parts.append(f"\n   = note: {note.header}")
-        parts.append(f"     --> {_display_path(note.file_path)}:{note.line_start + 1}")
+        if isinstance(note, str):
+            parts.append(f"\n   = note: {note}")
+        else:
+            parts.append(f"\n   = note: {note.header}")
+            parts.append(f"     --> {_display_path(note.file_path)}:{note.line_start + 1}")
     return "".join(parts)
 
 
-def format_basic(item: Diagnostic, host: str) -> str:
+def format_basic(item: Diagnostic) -> str:
     loc_ctx = _format_location_context(item.location)
     notes = _format_notes_basic(item.notes)
 
+    display_id = item.host or item.rule.id
     severity_char = "E" if item.severity == Severity.ERROR else "W"
-    rule_suffix = "" if host == item.rule.id else f" [{item.rule.id}]"
-    help_text = f"\n   = help: {item.help}" if item.help else ""
+    rule_suffix = f" [{item.rule.id}]" if item.host else ""
     if loc_ctx:
         location, context = loc_ctx
-        return f" {severity_char} [{host}] In {location} {context}{rule_suffix}:\n   {item.message}{notes}{help_text}"
-    return f"[{host}]{rule_suffix}: {item.message}{notes}{help_text}"
+        return f" {severity_char} [{display_id}] In {location} {context}{rule_suffix}:\n   {item.message}{notes}"
+    return f"[{display_id}]{rule_suffix}: {item.message}{notes}"
 
 
-def format_github(item: Diagnostic, host: str) -> str:
+def format_github(item: Diagnostic) -> str:
     loc = item.location
 
     level = "error" if item.severity == Severity.ERROR else "warning"
@@ -221,5 +225,6 @@ def format_github(item: Diagnostic, host: str) -> str:
     if rule_prefix:
         title = f"{rule_prefix} {title}"
 
+    display_id = item.host or item.rule.id
     message = item.message.strip().replace("\n", "%0A")
-    return f"::{level} {line}file={file_path},title={host}::{message}"
+    return f"::{level} {line}file={file_path},title={display_id}::{message}"

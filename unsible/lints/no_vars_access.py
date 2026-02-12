@@ -7,7 +7,7 @@ from unsible.diagnostic_helpers import (
     find_word_on_line,
     scan_access_chain,
 )
-from unsible.errors import Diagnostic, Label, Note, TaskLocation
+from unsible.errors import Diagnostic, FileNote, Label, TaskLocation
 from unsible.marked_yaml import MarkedStr
 from unsible.partial_evaluation import VarAccess
 from unsible.rule import Rule, Severity
@@ -48,7 +48,7 @@ def _find_access_label(
     return None
 
 
-def _build_template_note(task_def: TemplateTaskDef) -> Note | None:
+def _build_template_note(task_def: TemplateTaskDef) -> FileNote | None:
     task_start = task_def._raw_dict.mark.line if task_def._raw_dict.mark else 0
     args = task_def._raw_dict.get(task_def.module_key)
     src_val = None
@@ -56,7 +56,7 @@ def _build_template_note(task_def: TemplateTaskDef) -> Note | None:
         src_val = args.get("src")
     if not isinstance(src_val, MarkedStr):
         return None
-    return Note(
+    return FileNote(
         header="from this task:",
         file_path=task_def.source_file,
         line_start=task_start,
@@ -121,7 +121,7 @@ def check(task_def: TaskDef) -> list[Diagnostic]:
                     if label:
                         labels.append(label)
 
-                notes: tuple[Note, ...] = ()
+                notes: tuple[FileNote, ...] = ()
                 note = _build_template_note(task_def)
                 if note:
                     notes = (note,)

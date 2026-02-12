@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from unsible import builtin_rules
-from unsible.errors import Diagnostic, Note
+from unsible.errors import Diagnostic, FileNote
 from unsible.lints import LintFn
 from unsible.marked_yaml import MarkedDict, MarkedStr, load_yaml_file
 from unsible.partial_evaluation import AnalyzedValue
@@ -56,7 +56,7 @@ class _HandlerIndex:
             else:
                 assert handler._raw_dict.mark
                 handler_line = handler._raw_dict.mark.line
-                note = Note(
+                note = FileNote(
                     header="also defined here:",
                     file_path=handler.source_file,
                     line_start=handler_line,
@@ -119,13 +119,13 @@ def _check_notify(task_def: TaskDef, handler_index: _HandlerIndex) -> list[Diagn
             continue
         if not handler_index.knows(analyzed.raw):
             available = handler_index.available_names()
-            help_text = f"available handlers: {available}" if available else None
+            notes: tuple[str, ...] = (f"available handlers: {available}",) if available else ()
             diagnostics.append(
                 Diagnostic.from_task_def(
                     f"Task notifies unknown handler: '{analyzed.raw}'",
                     builtin_rules.UNKNOWN_HANDLER,
                     task_def,
-                    help=help_text,
+                    notes=notes,
                 )
             )
     return diagnostics

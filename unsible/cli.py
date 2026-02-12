@@ -2,6 +2,7 @@
 import argparse
 import sys
 import traceback
+from dataclasses import replace
 from pathlib import Path
 from typing import Generator
 
@@ -102,7 +103,7 @@ def cmd_lint(args) -> None:
         for w in play.lint_warnings:
             if w not in seen and config.should_show(w):
                 seen.add(w)
-                print(formatter(w, w.rule.id))
+                print(formatter(w))
                 if w.severity is Severity.ERROR:
                     errors += 1
                 else:
@@ -128,7 +129,7 @@ def cmd_eval(args) -> None:
         for w in play.lint_warnings:
             if w not in seen_diagnostics and config.should_show(w):
                 seen_diagnostics.add(w)
-                print(formatter(w, w.rule.id), flush=True)
+                print(formatter(w), flush=True)
                 if w.severity is Severity.ERROR:
                     failure_count += 1
                 else:
@@ -203,8 +204,8 @@ def cmd_eval(args) -> None:
             else:
                 result = validation.result
                 if isinstance(result, Err):
-                    f = formatter(result.error, validation.host)
-                    print(f)
+                    diag = replace(result.error, host=validation.host)
+                    print(formatter(diag))
                     failure_count += 1
                 else:
                     for task in result.value.tasks:
@@ -217,7 +218,7 @@ def cmd_eval(args) -> None:
                         seen_diagnostics.add(w)
                         if w.rule is not builtin_rules.NOT_IMPLEMENTED:
                             warning_count += 1
-                            print(formatter(w, validation.host))
+                            print(formatter(replace(w, host=validation.host)))
 
     if not quiet:
         print(f"\n{'=' * 60}")

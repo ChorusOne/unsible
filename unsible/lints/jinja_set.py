@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from jinja2 import nodes
 
-from unsible.errors import Diagnostic, Label, Note, TaskLocation
+from unsible.errors import Diagnostic, FileNote, Label, TaskLocation
 from unsible.marked_yaml import MarkedStr
 from unsible.rule import Rule, Severity
 from unsible.task_def import StaticTemplateSource, TemplateTaskDef
@@ -52,7 +52,7 @@ def _find_set_labels(analysis: TemplateAnalysis, lines: list[str]) -> tuple[Labe
     return tuple(labels)
 
 
-def _build_task_note(task_def: TaskDef) -> Note | None:
+def _build_task_note(task_def: TaskDef) -> FileNote | None:
     if not isinstance(task_def, TemplateTaskDef):
         return None
     task_start = task_def._raw_dict.mark.line if task_def._raw_dict.mark else 0
@@ -62,7 +62,7 @@ def _build_task_note(task_def: TaskDef) -> Note | None:
         src_val = args.get("src")
     if not isinstance(src_val, MarkedStr):
         return None
-    return Note(
+    return FileNote(
         header="from this task:",
         file_path=task_def.source_file,
         line_start=task_start,
@@ -83,7 +83,7 @@ def build_diagnostic(
     lines = template_text.splitlines()
     labels = _find_set_labels(analysis, lines)
 
-    notes: tuple[Note, ...] = ()
+    notes: tuple[FileNote, ...] = ()
     note = _build_task_note(task_def)
     if note:
         notes = (note,)

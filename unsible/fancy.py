@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from unsible.errors import Diagnostic, Insertion, Label, Note, _display_path
+from unsible.errors import Diagnostic, FileNote, Insertion, Label, _display_path
 from unsible.marked_yaml import read_source_lines as _read_source_lines
 
 if TYPE_CHECKING:
@@ -181,7 +181,7 @@ def _render_unlabeled(
     return out
 
 
-def _render_note(note: Note, parent_gutter_width: int, c: dict[str, str]) -> list[str]:
+def _render_note(note: FileNote, parent_gutter_width: int, c: dict[str, str]) -> list[str]:
     out: list[str] = []
     pad = " " * (parent_gutter_width + 1)
     out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}note{c['reset']}: {note.header}")
@@ -211,7 +211,7 @@ def _render_note(note: Note, parent_gutter_width: int, c: dict[str, str]) -> lis
     return out
 
 
-def format_fancy(item: Diagnostic, host: str) -> str:
+def format_fancy(item: Diagnostic) -> str:
     from unsible.rule import Severity
 
     loc = item.location
@@ -258,18 +258,15 @@ def format_fancy(item: Diagnostic, host: str) -> str:
     elif loc.source_file:
         out.append(f"  {c['blue']}-->{c['reset']} {_display_path(loc.source_file)}")
 
+    pad = " " * (gutter_width + 1)
     for note in item.notes:
-        out.extend(_render_note(note, gutter_width, c))
+        if isinstance(note, str):
+            out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}note{c['reset']}: {note}")
+        else:
+            out.extend(_render_note(note, gutter_width, c))
 
-    if item.help:
-        pad = " " * (gutter_width + 1)
-        out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}help{c['reset']}: {item.help}")
-
-    is_real_host = host != item.rule.id
-
-    if is_real_host and host:
-        pad = " " * (gutter_width + 1)
-        out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}host{c['reset']}: {host}")
+    if item.host:
+        out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}host{c['reset']}: {item.host}")
 
     return "\n".join(out)
 

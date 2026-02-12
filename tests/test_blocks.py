@@ -224,8 +224,8 @@ def test_block_vars_scope_limited_to_block():
     result = build_from_dicts(builder, tasks)
 
     assert isinstance(result, Err)
-    assert "Undefined variables" in format_basic(result.error, "localhost")
-    assert "block_var" in format_basic(result.error, "localhost")
+    assert "Undefined variables" in format_basic(result.error)
+    assert "block_var" in format_basic(result.error)
 
 
 def test_block_when_undefined_var_skips_validation():
