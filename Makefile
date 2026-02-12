@@ -9,7 +9,7 @@ check: venv
 	./venv/bin/ruff format --check --line-length 120 unsible tests
 	./venv/bin/ruff check --select I,F401 unsible tests
 	./venv/bin/pytest tests
-	./venv/bin/ty check unsible
+	./venv/bin/ty check --python ./venv/bin/python unsible
 
 fix: venv
 	./venv/bin/ruff format --line-length 120 unsible tests
