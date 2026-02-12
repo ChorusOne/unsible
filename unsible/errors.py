@@ -4,8 +4,10 @@ import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, TypeVar
 
+from unsible.rule import Severity
+
 if TYPE_CHECKING:
-    from unsible.rule import Rule, Severity
+    from unsible.rule import Rule
     from unsible.task_def import HandlerTaskDef, TaskDef
 
 T = TypeVar("T")
@@ -91,29 +93,6 @@ class Note:
 
 
 @dataclass(frozen=True, slots=True)
-class PlanError:
-    message: str
-    location: TaskLocation
-    labels: tuple[Label, ...] = ()
-    notes: tuple[Note, ...] = ()
-
-    @classmethod
-    def from_task_def(
-        cls,
-        message: str,
-        task_def: "TaskDef | HandlerTaskDef",
-        labels: tuple[Label, ...] = (),
-        notes: tuple[Note, ...] = (),
-    ) -> "PlanError":
-        return cls(
-            message=message,
-            location=TaskLocation.from_task_def(task_def),
-            labels=labels,
-            notes=notes,
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class Label:
     line: int  # 0-indexed line in source file
     col: int  # 0-indexed start column
@@ -172,7 +151,7 @@ class Ok(Generic[T]):
 
 @dataclass(frozen=True, slots=True)
 class Err:
-    error: PlanError
+    error: Diagnostic
 
 
 Result = Ok[T] | Err
@@ -209,40 +188,24 @@ def _format_notes_basic(notes: tuple[Note, ...]) -> str:
     return "".join(parts)
 
 
-def format_basic(item: PlanError | Diagnostic, host: str) -> str:
-    from unsible.rule import Severity
-
+def format_basic(item: Diagnostic, host: str) -> str:
     loc_ctx = _format_location_context(item.location)
     notes = _format_notes_basic(item.notes)
 
-    if isinstance(item, Diagnostic):
-        severity_char = "E" if item.severity == Severity.ERROR else "W"
-        rule_suffix = "" if host == item.rule.id else f" [{item.rule.id}]"
-        help_text = f"\n   = help: {item.help}" if item.help else ""
-        if loc_ctx:
-            location, context = loc_ctx
-            return (
-                f" {severity_char} [{host}] In {location} {context}{rule_suffix}:\n   {item.message}{notes}{help_text}"
-            )
-        return f"[{host}]{rule_suffix}: {item.message}{notes}{help_text}"
-    else:
-        if loc_ctx:
-            location, context = loc_ctx
-            return f" E [{host}] In {location} {context}:\n   {item.message}{notes}"
-        return f"{item.message}{notes}"
+    severity_char = "E" if item.severity == Severity.ERROR else "W"
+    rule_suffix = "" if host == item.rule.id else f" [{item.rule.id}]"
+    help_text = f"\n   = help: {item.help}" if item.help else ""
+    if loc_ctx:
+        location, context = loc_ctx
+        return f" {severity_char} [{host}] In {location} {context}{rule_suffix}:\n   {item.message}{notes}{help_text}"
+    return f"[{host}]{rule_suffix}: {item.message}{notes}{help_text}"
 
 
-def format_github(item: PlanError | Diagnostic, host: str) -> str:
-    from unsible.rule import Severity
-
+def format_github(item: Diagnostic, host: str) -> str:
     loc = item.location
 
-    if isinstance(item, Diagnostic):
-        level = "error" if item.severity == Severity.ERROR else "warning"
-        rule_prefix = f"[{item.rule.id}]"
-    else:
-        level = "error"
-        rule_prefix = ""
+    level = "error" if item.severity == Severity.ERROR else "warning"
+    rule_prefix = f"[{item.rule.id}]"
 
     file_path = os.path.abspath(loc.source_file) if loc.source_file else "unknown"
     line = ""

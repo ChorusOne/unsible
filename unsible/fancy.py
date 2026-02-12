@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from unsible.errors import Diagnostic, Insertion, Label, Note, PlanError, _display_path
+from unsible.errors import Diagnostic, Insertion, Label, Note, _display_path
 from unsible.marked_yaml import read_source_lines as _read_source_lines
 
 if TYPE_CHECKING:
@@ -211,21 +211,15 @@ def _render_note(note: Note, parent_gutter_width: int, c: dict[str, str]) -> lis
     return out
 
 
-def format_fancy(item: PlanError | Diagnostic, host: str) -> str:
+def format_fancy(item: Diagnostic, host: str) -> str:
     from unsible.rule import Severity
 
     loc = item.location
 
-    if isinstance(item, Diagnostic):
-        level = "error" if item.severity == Severity.ERROR else "warning"
-        header = f"{level}[{item.rule.id}]"
-        labels = item.labels
-        insertions = item.insertions
-    else:
-        level = "error"
-        header = "error"
-        labels = item.labels
-        insertions = ()
+    level = "error" if item.severity == Severity.ERROR else "warning"
+    header = f"{level}[{item.rule.id}]"
+    labels = item.labels
+    insertions = item.insertions
 
     has_annotations = labels or insertions
 
@@ -267,13 +261,11 @@ def format_fancy(item: PlanError | Diagnostic, host: str) -> str:
     for note in item.notes:
         out.extend(_render_note(note, gutter_width, c))
 
-    if isinstance(item, Diagnostic) and item.help:
+    if item.help:
         pad = " " * (gutter_width + 1)
         out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}help{c['reset']}: {item.help}")
 
-    is_real_host = True
-    if isinstance(item, Diagnostic) and host == item.rule.id:
-        is_real_host = False
+    is_real_host = host != item.rule.id
 
     if is_real_host and host:
         pad = " " * (gutter_width + 1)

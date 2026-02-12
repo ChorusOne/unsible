@@ -6,6 +6,7 @@ from typing import Any
 from jinja2 import Environment
 from yaml import YAMLError
 
+from unsible import builtin_rules
 from unsible.diagnostic_helpers import find_field_access_label, find_var_labels
 from unsible.errors import (
     Diagnostic,
@@ -13,7 +14,6 @@ from unsible.errors import (
     Label,
     Note,
     Ok,
-    PlanError,
     Result,
     TaskLocation,
 )
@@ -301,8 +301,6 @@ class PlanBuilder:
 
             match eval_result.value:
                 case RuntimeDependent():
-                    from unsible import builtin_rules
-
                     self.warn(
                         f"with_first_found candidate is runtime-dependent: {candidate.raw}",
                         builtin_rules.NOT_IMPLEMENTED,
@@ -319,8 +317,9 @@ class PlanBuilder:
                 return Ok(resolved_path)
 
         return Err(
-            PlanError.from_task_def(
+            Diagnostic.from_task_def(
                 f"with_first_found: none of the candidates were found: {tried}",
+                builtin_rules.FILE_NOT_FOUND,
                 task_def,
             )
         )
@@ -416,7 +415,11 @@ class PlanBuilder:
                     task_def, stripped_task_def, raw, analyzed_items, loop_var, task_vars_dict, analyzed_when
                 )
             case _:
-                return Err(PlanError.from_task_def(f"Unexpected loop type: {type(analyzed_loop)}", task_def))
+                return Err(
+                    Diagnostic.from_task_def(
+                        f"Unexpected loop type: {type(analyzed_loop)}", builtin_rules.INVALID_TASK, task_def
+                    )
+                )
 
     def _process_static_loop(
         self,
@@ -569,7 +572,9 @@ class PlanBuilder:
         elif isinstance(task_def, ModuleTaskDef):
             return self._create_task(task_def, when)
         else:
-            return Err(PlanError.from_task_def(f"Unknown task type: {type(task_def)}", task_def))
+            return Err(
+                Diagnostic.from_task_def(f"Unknown task type: {type(task_def)}", builtin_rules.INVALID_TASK, task_def)
+            )
 
     def _process_block_with_when(
         self, task_def: BlockTaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
@@ -640,26 +645,38 @@ class PlanBuilder:
         match eval_result.value:
             case RuntimeDependent():
                 return Err(
-                    PlanError.from_task_def(
-                        f"include_tasks with runtime-dependent file path not supported: {task_def.file}", task_def
+                    Diagnostic.from_task_def(
+                        f"include_tasks with runtime-dependent file path not supported: {task_def.file}",
+                        builtin_rules.INVALID_TASK,
+                        task_def,
                     )
                 )
             case Static(value=resolved_file_path):
                 pass
 
         if not resolved_file_path:
-            return Err(PlanError.from_task_def("include_tasks/import_tasks requires a file path", task_def))
+            return Err(
+                Diagnostic.from_task_def(
+                    "include_tasks/import_tasks requires a file path", builtin_rules.INVALID_TASK, task_def
+                )
+            )
 
         if "{{" in resolved_file_path:
             return Err(
-                PlanError.from_task_def(
-                    f"include_tasks with runtime-dependent file path not supported: {task_def.file}", task_def
+                Diagnostic.from_task_def(
+                    f"include_tasks with runtime-dependent file path not supported: {task_def.file}",
+                    builtin_rules.INVALID_TASK,
+                    task_def,
                 )
             )
 
         resolved_path = resolve_tasks_path(resolved_file_path, self.playbook_dir, self.ctx.role, self.ctx.source_file)
         if resolved_path is None:
-            return Err(PlanError.from_task_def(f"Could not find include_tasks file '{resolved_file_path}'", task_def))
+            return Err(
+                Diagnostic.from_task_def(
+                    f"Could not find include_tasks file '{resolved_file_path}'", builtin_rules.FILE_NOT_FOUND, task_def
+                )
+            )
 
         child_defs, child_warnings, rel_included_path = load_and_resolve_include(
             resolved_path, self.playbook_dir, self.ctx.role, lints=self._lints
@@ -712,7 +729,9 @@ class PlanBuilder:
         file_path = task_def.file
 
         if file_path is None:
-            return Err(PlanError.from_task_def("include_vars requires a file path", task_def))
+            return Err(
+                Diagnostic.from_task_def("include_vars requires a file path", builtin_rules.INVALID_TASK, task_def)
+            )
 
         eval_result = self._evaluate_template(AnalyzedValue.from_string(file_path), task_def)
         if isinstance(eval_result, Err):
@@ -721,8 +740,10 @@ class PlanBuilder:
         match eval_result.value:
             case RuntimeDependent():
                 return Err(
-                    PlanError.from_task_def(
-                        f"include_vars with runtime-dependent file path not supported: {file_path}", task_def
+                    Diagnostic.from_task_def(
+                        f"include_vars with runtime-dependent file path not supported: {file_path}",
+                        builtin_rules.INVALID_TASK,
+                        task_def,
                     )
                 )
             case Static(value=resolved_file_path):
@@ -730,8 +751,10 @@ class PlanBuilder:
 
         if "{{" in resolved_file_path:
             return Err(
-                PlanError.from_task_def(
-                    f"include_vars with runtime-dependent file path not supported: {file_path}", task_def
+                Diagnostic.from_task_def(
+                    f"include_vars with runtime-dependent file path not supported: {file_path}",
+                    builtin_rules.INVALID_TASK,
+                    task_def,
                 )
             )
 
@@ -740,22 +763,33 @@ class PlanBuilder:
         if resolved_path is None:
             search_desc = f"role '{self.ctx.role}' vars/" if self.ctx.role else "playbook vars/"
             return Err(
-                PlanError.from_task_def(
-                    f"Variables file not found: {resolved_file_path} (searched {search_desc})", task_def
+                Diagnostic.from_task_def(
+                    f"Variables file not found: {resolved_file_path} (searched {search_desc})",
+                    builtin_rules.FILE_NOT_FOUND,
+                    task_def,
                 )
             )
 
         try:
             vars_data = load_yaml_file(resolved_path)
         except YAMLError as e:
-            return Err(PlanError.from_task_def(f"Failed to parse vars file {resolved_file_path}: {e}", task_def))
+            return Err(
+                Diagnostic.from_task_def(
+                    f"Failed to parse vars file {resolved_file_path}: {e}", builtin_rules.PARSE_ERROR, task_def
+                )
+            )
         except Exception as e:
-            return Err(PlanError.from_task_def(f"Error loading vars file {resolved_file_path}: {e}", task_def))
+            return Err(
+                Diagnostic.from_task_def(
+                    f"Error loading vars file {resolved_file_path}: {e}", builtin_rules.PARSE_ERROR, task_def
+                )
+            )
 
         if not isinstance(vars_data, dict):
             return Err(
-                PlanError.from_task_def(
+                Diagnostic.from_task_def(
                     f"Variables file must contain a dictionary, got {type(vars_data).__name__}: {resolved_file_path}",
+                    builtin_rules.INVALID_TASK,
                     task_def,
                 )
             )
@@ -789,7 +823,11 @@ class PlanBuilder:
         if isinstance(task_def.source, StaticTemplateSource):
             src = task_def.source.src
             if task_def.source.template_content is None or task_def.source.resolved_path is None:
-                return Err(PlanError.from_task_def(f"Template file not found: '{src}'", task_def))
+                return Err(
+                    Diagnostic.from_task_def(
+                        f"Template file not found: '{src}'", builtin_rules.FILE_NOT_FOUND, task_def
+                    )
+                )
             err = self._validate_template_vars(
                 task_def.source.template_content, task_def.source.resolved_path, task_def
             )
@@ -802,17 +840,27 @@ class PlanBuilder:
 
             match src_result.value:
                 case RuntimeDependent():
-                    return Err(PlanError.from_task_def("Cant have dynamically templated src for template", task_def))
+                    return Err(
+                        Diagnostic.from_task_def(
+                            "Cant have dynamically templated src for template", builtin_rules.INVALID_TASK, task_def
+                        )
+                    )
                 case Static(value=concrete_src):
                     pass
 
             if isinstance(concrete_src, str) and ("{{" in concrete_src or "{%" in concrete_src):
-                return Err(PlanError.from_task_def("Cant have dynamically templated src for template", task_def))
+                return Err(
+                    Diagnostic.from_task_def(
+                        "Cant have dynamically templated src for template", builtin_rules.INVALID_TASK, task_def
+                    )
+                )
 
             src = concrete_src
             resolved_path = self.ctx.resolve_template_path(src)
             if not resolved_path or not resolved_path.exists():
-                return Err(PlanError.from_task_def(f"Template not found: {src}", task_def))
+                return Err(
+                    Diagnostic.from_task_def(f"Template not found: {src}", builtin_rules.FILE_NOT_FOUND, task_def)
+                )
             template_text = resolved_path.read_text()
             content = AnalyzedValue.from_string(template_text, is_expression=False)
             if content.analysis.set_vars:
@@ -847,7 +895,7 @@ class PlanBuilder:
                 notify=notify_result.value,
             )
         except TypeError as e:
-            return Err(PlanError.from_task_def(str(e), task_def))
+            return Err(Diagnostic.from_task_def(str(e), builtin_rules.INVALID_TASK, task_def))
 
         if task_def.register:
             self.ctx.register_runtime_var(task_def.register, module)
@@ -870,14 +918,20 @@ class PlanBuilder:
 
         if module == "fail" and when is True:
             fail_msg = resolved_args.get("msg", "Failed as requested from task")
-            return Err(PlanError.from_task_def(f"Task will always fail: {fail_msg}", task_def))
+            return Err(
+                Diagnostic.from_task_def(f"Task will always fail: {fail_msg}", builtin_rules.STATIC_FAILURE, task_def)
+            )
 
         if module == "assert" and when is True:
             runtime_names = set(self.ctx.runtime_vars.keys())
             failing_conditions = self._static_eval_assert_fails(args, runtime_names, task_def)
             if failing_conditions:
                 conds = ", ".join(failing_conditions)
-                return Err(PlanError.from_task_def(f"Assertion will always fail due to '{conds}'", task_def))
+                return Err(
+                    Diagnostic.from_task_def(
+                        f"Assertion will always fail due to '{conds}'", builtin_rules.STATIC_FAILURE, task_def
+                    )
+                )
 
         result = self._finalize_module_task(module, resolved_args, when, task_def)
         if isinstance(result, Err):
@@ -963,17 +1017,17 @@ class PlanBuilder:
         error: RawDiagnostic,
         task_def: TaskDef | HandlerTaskDef,
         restrict_to_lines: frozenset[int] | None = None,
-    ) -> PlanError:
+    ) -> Diagnostic:
         if not isinstance(error, UndefinedVarDiagnostic):
-            return PlanError.from_task_def(error.message, task_def)
+            return Diagnostic.from_task_def(error.message, error.rule, task_def)
 
         source_lines = task_def._raw_dict.source_lines
         labels = find_var_labels(source_lines, task_def._raw_dict.mark.line, error.vars, restrict_to_lines)
         if not labels:
-            return PlanError.from_task_def(error.message, task_def)
+            return Diagnostic.from_task_def(error.message, error.rule, task_def)
 
         location = replace(TaskLocation.from_task_def(task_def), line_start=labels[0].line)
-        return PlanError(message=error.message, location=location, labels=labels)
+        return Diagnostic(message=error.message, rule=error.rule, location=location, labels=labels)
 
     def _evaluate_template(
         self, value: TemplateInput | AnalyzedModuleArgs, task_def: TaskDef | HandlerTaskDef
@@ -1016,7 +1070,7 @@ class PlanBuilder:
 
     def _validate_template_vars(
         self, analyzed: AnalyzedValue, source_path: Path, task_def: TaskDef
-    ) -> PlanError | None:
+    ) -> Diagnostic | None:
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
 
@@ -1035,10 +1089,10 @@ class PlanBuilder:
                 label = find_field_access_label(j2_lines, error.chain, "invalid field access")
                 labels = (label,) if label else ()
             else:
-                return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
+                return Diagnostic.from_task_def(f"{error.message} (in template {source_path})", error.rule, task_def)
 
             if not labels:
-                return PlanError.from_task_def(f"{error.message} (in template {source_path})", task_def)
+                return Diagnostic.from_task_def(f"{error.message} (in template {source_path})", error.rule, task_def)
 
             notes: tuple[Note, ...] = ()
             task_start = task_def._raw_dict.mark.line if task_def._raw_dict.mark else 0
@@ -1068,8 +1122,9 @@ class PlanBuilder:
                 task_module="template",
                 line_start=labels[0].line,
             )
-            return PlanError(
+            return Diagnostic(
                 message=error.message,
+                rule=error.rule,
                 location=location,
                 labels=labels,
                 notes=notes,
