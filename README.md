@@ -154,6 +154,7 @@ error: Undefined variables: ['nginx_config']
 There are some opinionated lints, emitted as warnings, right now:
 
 - Warn when using `set` inside a template
+- Warn when using `vars["some_constant_string"]`
 
 You can control the format of these warnings (and errors) with `--format {fancy,basic,github}`.
 

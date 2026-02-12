@@ -140,7 +140,7 @@ def test_key_order_warns_name_not_first():
     td = _parse({"debug": {"msg": "hi"}, "name": "test task"})
     warnings = check_key_order(td)
     assert len(warnings) == 1
-    assert "'name' should be the first key" in warnings[0].message
+    assert "expected 'name' before" in warnings[0].message
 
 
 def test_key_order_no_warn_name_first():
@@ -157,6 +157,57 @@ def test_key_order_no_warn_no_name():
 
 def test_key_order_skips_underscore_prefixed_keys():
     td = _parse({"_source_file": "(test)", "name": "test", "debug": {"msg": "hi"}})
+    warnings = check_key_order(td)
+    assert warnings == []
+
+
+def test_key_order_block_before_always():
+    td = _parse(
+        {
+            "name": "test",
+            "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}],
+            "always": [{"debug": {"msg": "bye"}, "_source_file": "(test)"}],
+        }
+    )
+    warnings = check_key_order(td)
+    assert warnings == []
+
+
+def test_key_order_always_before_block_warns():
+    td = _parse(
+        {
+            "name": "test",
+            "always": [{"debug": {"msg": "bye"}, "_source_file": "(test)"}],
+            "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}],
+        }
+    )
+    warnings = check_key_order(td)
+    assert len(warnings) == 1
+    assert "expected 'block' before 'always'" in warnings[0].message
+
+
+def test_key_order_block_rescue_always():
+    td = _parse(
+        {
+            "name": "test",
+            "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}],
+            "rescue": [{"debug": {"msg": "err"}, "_source_file": "(test)"}],
+            "always": [{"debug": {"msg": "bye"}, "_source_file": "(test)"}],
+        }
+    )
+    warnings = check_key_order(td)
+    assert warnings == []
+
+
+def test_key_order_non_tail_after_block_warns():
+    td = _parse({"name": "test", "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}], "when": "true"})
+    warnings = check_key_order(td)
+    assert len(warnings) == 1
+    assert "expected 'when' before 'block'" in warnings[0].message
+
+
+def test_key_order_block_last_no_warn():
+    td = _parse({"name": "test", "when": "true", "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}]})
     warnings = check_key_order(td)
     assert warnings == []
 
@@ -180,7 +231,7 @@ def test_lint_warnings_from_parse_tasks():
     task_defs = parse_tasks(raw, "(test)")
     resolver = PlayResolver(".", [], ALL_LINTS)
     _, diagnostics = resolver.resolve(task_defs)
-    assert any("'name' should be the first key" in w.message for w in diagnostics)
+    assert any("expected 'name' before" in w.message for w in diagnostics)
 
 
 def test_multiple_lints_from_parse_tasks():
@@ -189,7 +240,7 @@ def test_multiple_lints_from_parse_tasks():
     resolver = PlayResolver(".", [], ALL_LINTS)
     _, diagnostics = resolver.resolve(task_defs)
     messages = [w.message for w in diagnostics]
-    assert any("'name' should be the first key" in m for m in messages)
+    assert any("expected 'name' before" in m for m in messages)
     assert any("645" in m for m in messages)
 
 
