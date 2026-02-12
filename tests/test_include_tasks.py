@@ -600,3 +600,36 @@ def test_include_tasks_loop_with_mixed_var_path(temp_playbook_dir):
     assert plan.tasks[1].args.tasks[0].args.msg == "App1 main tasks"
     assert plan.tasks[2].module == "include_tasks"
     assert plan.tasks[2].args.tasks[0].args.msg == "App1 primary specific tasks"
+
+
+def test_file_exists_lookup_resolves_relative_to_role(tmp_path):
+    playbook_dir = str(tmp_path)
+
+    role_base = tmp_path / "roles" / "myrole"
+    (role_base / "tasks").mkdir(parents=True)
+    (role_base / "templates" / "mychain").mkdir(parents=True)
+
+    (role_base / "templates" / "mychain" / "compose.yml.j2").write_text("content")
+
+    yaml.dump(
+        [{"debug": {"msg": "included task"}}],
+        open(role_base / "tasks" / "docker.yml", "w"),
+    )
+
+    yaml.dump(
+        [
+            {
+                "include_tasks": "docker.yml",
+                "when": "lookup('file_exists', 'templates/mychain/compose.yml.j2')",
+            },
+        ],
+        open(role_base / "tasks" / "main.yml", "w"),
+    )
+
+    builder = make_builder("localhost", {}, {}, playbook_dir)
+    tasks = [{"include_role": {"name": "myrole"}}]
+    plan = build_from_dicts(builder, tasks).value
+
+    assert len(plan.tasks) == 1
+    assert plan.tasks[0].module == "include_tasks"
+    assert plan.tasks[0].args.tasks[0].args.msg == "included task"

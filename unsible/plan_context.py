@@ -639,8 +639,14 @@ class PlanContext:
         if plugin == "file_exists":
             file_path = args[0] if args else kwargs.get("file")
             if file_path:
-                check_path = Path(self.playbook_dir) / file_path
-                return check_path.exists()
+                if self.role:
+                    role_base = find_role_base(self.playbook_dir)
+                    if role_base:
+                        role_path = Path(role_base) / self.role / file_path
+                        if role_path.exists():
+                            return True
+
+                return (Path(self.playbook_dir) / file_path).exists()
             return False
 
         lookup_instance = self._load_lookup_plugin(plugin)
