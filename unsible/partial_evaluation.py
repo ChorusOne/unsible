@@ -551,7 +551,11 @@ class AnalyzedCondition:
         if not has_runtime_vars and not has_runtime_lookups:
             compiled_expr = self.compiled_expression
             assert compiled_expr is not None, f"Failed to compile expression: {self.raw}"
-            result = _eval_compiled_expression(jinja_env, compiled_expr, jinja_context)
+            try:
+                result = _eval_compiled_expression(jinja_env, compiled_expr, jinja_context)
+            except (TypeError, ValueError, AttributeError, KeyError) as e:
+                error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
+                return Static(None), warnings, error
             bool_val = _result_to_bool(result)
             return Static(bool_val), warnings, None
 

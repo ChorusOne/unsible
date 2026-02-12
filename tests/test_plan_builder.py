@@ -1518,3 +1518,14 @@ def test_with_first_found_in_role(tmp_path):
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok), f"Build failed: {result.error.message if isinstance(result, Err) else ''}"
     assert len(result.value.tasks) == 1
+
+
+def test_when_null_length_reports_evaluation_error():
+    host_vars = {"localhost": {"myvar": None}}
+    builder = make_builder("localhost", host_vars, {})
+    tasks = [{"debug": {"msg": "has length"}, "when": "myvar is defined and (myvar | length > 0)"}]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Err)
+    assert "NoneType" in result.error.message
+    assert "myvar" in result.error.message
