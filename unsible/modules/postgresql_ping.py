@@ -9,7 +9,7 @@ class PostgresqlPingResult(TaskResult):
     server_version: dict[str, Any]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class PostgresqlPingArgs:
     login_host: str | None = None
     login_user: str | None = None

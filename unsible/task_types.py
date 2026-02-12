@@ -10,7 +10,7 @@ from unsible.partial_evaluation import JINJA_ENV
 from unsible.task_def import extract_module
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class BlockTask:
     module: str
     args: "TaskArgs"
@@ -23,25 +23,25 @@ class BlockTask:
     role: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class BlockArgs:
     tasks: list[BlockTask]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class IncludeTasksArgs:
     file: str
     tasks: list[BlockTask]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class IncludeRoleArgs:
     name: str
     tasks_from: str | None = None
     tasks: list[BlockTask] | None = None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ResolvedTask:
     module: str
     args: Any
@@ -55,7 +55,7 @@ class ResolvedTask:
     notify: list[str] = field(default_factory=list)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ResolvedHandler:
     name: str
     listen: str | None

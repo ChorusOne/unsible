@@ -10,7 +10,7 @@ class GetUrlResult(TaskResult):
     status_code: int
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class GetUrlArgs:
     url: str
     dest: str

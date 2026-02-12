@@ -8,7 +8,7 @@ class HostnameResult(TaskResult):
     name: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class HostnameArgs:
     name: str
 

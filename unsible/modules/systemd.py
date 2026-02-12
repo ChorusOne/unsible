@@ -8,7 +8,7 @@ class SystemdResult(TaskResult):
     name: str | None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class SystemdArgs:
     name: str | None = None
     state: str | None = None

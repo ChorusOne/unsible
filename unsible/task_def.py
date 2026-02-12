@@ -47,7 +47,7 @@ NON_MODULE_KEYS = {
 }
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TaskDefBase:
     source_file: str
     _raw_dict: MarkedDict = field(repr=False)
@@ -63,7 +63,7 @@ class TaskDefBase:
     notify: "list[AnalyzedValue]" = field(default_factory=list)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ModuleTaskDef(TaskDefBase):
     module: str = ""
     module_key: str = ""
@@ -76,12 +76,12 @@ def _empty_module_args() -> "AnalyzedModuleArgs":
     return analyze_structure(MarkedDict({}, None))
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class BlockTaskDef(TaskDefBase):
     block_tasks: "list[TaskDef]" = field(default_factory=list)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class IncludeTasksDef(TaskDefBase):
     file: str = ""
     is_import: bool = False
@@ -89,13 +89,13 @@ class IncludeTasksDef(TaskDefBase):
     children_source: str = ""
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class DynamicIncludeTasksDef(TaskDefBase):
     file: str = ""
     is_import: bool = False
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class IncludeRoleDef(TaskDefBase):
     role_name: str = ""
     tasks_from: str | None = None
@@ -103,24 +103,24 @@ class IncludeRoleDef(TaskDefBase):
     handlers: "list[HandlerTaskDef]" = field(default_factory=list)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class IncludeVarsDef(TaskDefBase):
     file: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class StaticTemplateSource:
     src: str
     resolved_path: Path | None = None
     template_content: "AnalyzedValue | None" = None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class DynamicTemplateSource:
     src_template: "AnalyzedValue"
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TemplateTaskDef(TaskDefBase):
     source: "StaticTemplateSource | DynamicTemplateSource" = field(default_factory=lambda: StaticTemplateSource(src=""))
     module_key: str = ""
@@ -131,7 +131,7 @@ class TemplateTaskDef(TaskDefBase):
         return "template"
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class HandlerTaskDef:
     name: str
     module: str

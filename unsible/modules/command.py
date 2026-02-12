@@ -12,7 +12,7 @@ class CommandResult(TaskResult):
     stderr_lines: list[str]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class CommandArgs:
     cmd: str | None = None
     _raw_params: str | None = None

@@ -10,7 +10,7 @@ class AssertResult(TaskResult):
     pass
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class AssertArgs:
     that: list[str]
     fail_msg: str | None = None

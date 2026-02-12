@@ -8,7 +8,7 @@ class StatResult(TaskResult):
     stat: dict[str, Any]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class StatArgs:
     path: str
 

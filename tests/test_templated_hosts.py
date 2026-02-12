@@ -17,9 +17,9 @@ def test_prepare_play_with_templated_hosts_from_extra_vars(tmp_path):
 """
     )
 
-    inv = Inventory()
-    inv.hosts = {"host1", "host2", "host3"}
-    inv.groups = {"all": ["host1", "host2", "host3"]}
+    hosts = {"host1", "host2", "host3"}
+    groups = {"all": ["host1", "host2", "host3"]}
+    inv = Inventory(hosts=hosts, groups=groups)
 
     lints = get_active_lints(frozenset())
     plays = list(parse_playbook_plays(str(playbook), lints))
@@ -48,9 +48,9 @@ def test_prepare_play_with_multiple_templated_hosts(tmp_path):
 """
     )
 
-    inv = Inventory()
-    inv.hosts = {"host01", "host02", "host03"}
-    inv.groups = {"all": ["host01", "host02", "host03"]}
+    hosts = {"host01", "host02", "host03"}
+    groups = {"all": ["host01", "host02", "host03"]}
+    inv = Inventory(hosts=hosts, groups=groups)
 
     lints = get_active_lints(frozenset())
     plays = list(parse_playbook_plays(str(playbook), lints))
@@ -79,9 +79,9 @@ def test_prepare_play_without_extra_vars_still_works(tmp_path):
 """
     )
 
-    inv = Inventory()
-    inv.hosts = {"host1", "host2", "host3"}
-    inv.groups = {"all": ["host1", "host2", "host3"]}
+    hosts = {"host1", "host2", "host3"}
+    groups = {"all": ["host1", "host2", "host3"]}
+    inv = Inventory(hosts=hosts, groups=groups)
 
     lints = get_active_lints(frozenset())
     plays = list(parse_playbook_plays(str(playbook), lints))
@@ -108,9 +108,9 @@ def test_prepare_play_templated_host_not_in_inventory(tmp_path):
 """
     )
 
-    inv = Inventory()
-    inv.hosts = {"host1", "host2"}
-    inv.groups = {"all": ["host1", "host2"]}
+    hosts = {"host1", "host2"}
+    groups = {"all": ["host1", "host2"]}
+    inv = Inventory(hosts=hosts, groups=groups)
 
     lints = get_active_lints(frozenset())
     plays = list(parse_playbook_plays(str(playbook), lints))

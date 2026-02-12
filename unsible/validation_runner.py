@@ -17,7 +17,7 @@ from unsible.task_def import (
 )
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ParsedPlay:
     play_idx: int
     total_plays: int
@@ -29,7 +29,7 @@ class ParsedPlay:
     playbook_filename: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class PreparedPlay:
     play_idx: int
     total_plays: int
@@ -46,7 +46,7 @@ class PreparedPlay:
     inventory_dir: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class HostValidationResult:
     host: str
     result: Ok[ExecutionPlan] | Err | Exception

@@ -1,6 +1,6 @@
 import json
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -22,7 +22,7 @@ def _merge_vars(base: dict[str, Any], other: dict[str, Any], hash_behaviour: Has
     return result
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Inventory:
     hosts: set[str] = field(default_factory=set)
     host_vars: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -297,16 +297,15 @@ def parse_inventory_structure(path: str, hash_behaviour: HashBehaviour = HashBeh
     else:
         inventory = parse_inventory(content)
 
-    inventory.hash_behaviour = hash_behaviour
+    inventory = replace(inventory, hash_behaviour=hash_behaviour)
     _resolve_group_children(inventory)
     return inventory
 
 
 def _parse_inventory_dir_structure(directory: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE) -> Inventory:
     dir_path = Path(directory)
-    inventory = Inventory()
+    inventory = Inventory(hash_behaviour=hash_behaviour)
     inventory.groups["all"] = []
-    inventory.hash_behaviour = hash_behaviour
 
     inventory_files = []
     for item in dir_path.iterdir():
@@ -338,7 +337,7 @@ def load_inventory_with_limit(
 ) -> Inventory:
     inventory = parse_inventory_structure(path, hash_behaviour)
     inventory_dir = Path(path) if Path(path).is_dir() else Path(path).parent
-    inventory.inventory_dir = str(inventory_dir.resolve())
+    inventory = replace(inventory, inventory_dir=str(inventory_dir.resolve()))
 
     hosts_to_load = set(inventory.hosts)
     groups_to_load = set(inventory.groups.keys())
@@ -393,7 +392,7 @@ def load_inventory_with_limit(
         inventory.host_vars[host] = _merge_vars(inventory.host_vars[host], host_vars, hb)
 
     if limit:
-        inventory.hosts = hosts_to_load
+        inventory = replace(inventory, hosts=hosts_to_load)
 
     return inventory
 

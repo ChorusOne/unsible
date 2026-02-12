@@ -68,7 +68,7 @@ def _field_names(cls: Any) -> set[str]:
     return set(cls.__annotations__.keys())
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ModuleInfo:
     args_type: type
     result_fields: set[str] | None = None

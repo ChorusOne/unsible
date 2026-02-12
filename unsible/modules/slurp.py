@@ -10,7 +10,7 @@ class SlurpResult(TaskResult):
     source: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class SlurpArgs:
     src: str
 

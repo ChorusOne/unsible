@@ -568,9 +568,9 @@ def test_inventory_files_without_extension(tmp_path):
     ],
 )
 def test_match_host_pattern_with_negation(pattern, expected_hosts):
-    inv = Inventory()
-    inv.hosts = {"localhost", "web1", "web2", "db1"}
-    inv.groups = {"all": ["localhost", "web1", "web2", "db1"], "webservers": ["web1", "web2"], "databases": ["db1"]}
+    hosts = {"localhost", "web1", "web2", "db1"}
+    groups = {"all": ["localhost", "web1", "web2", "db1"], "webservers": ["web1", "web2"], "databases": ["db1"]}
+    inv = Inventory(hosts=hosts, groups=groups)
 
     result = match_host_pattern(pattern, inv)
 
@@ -612,9 +612,9 @@ def test_limit_with_negation(inv_dir_with_groups, limit, expected_hosts):
 
 
 def test_match_host_pattern_with_list():
-    inv = Inventory()
-    inv.hosts = {"localhost", "web1", "web2", "db1"}
-    inv.groups = {"all": ["localhost", "web1", "web2", "db1"], "webservers": ["web1", "web2"], "databases": ["db1"]}
+    hosts = {"localhost", "web1", "web2", "db1"}
+    groups = {"all": ["localhost", "web1", "web2", "db1"], "webservers": ["web1", "web2"], "databases": ["db1"]}
+    inv = Inventory(hosts=hosts, groups=groups)
 
     result = match_host_pattern(["web1", "db1"], inv)
     assert result == {"web1", "db1"}

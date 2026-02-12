@@ -7,7 +7,7 @@ class CopyResult(TaskResult):
     dest: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class CopyArgs:
     dest: str
     src: str | None = None

@@ -8,7 +8,7 @@ class DebugResult(TaskResult):
     pass
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class DebugArgs:
     msg: str
 

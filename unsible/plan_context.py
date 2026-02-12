@@ -37,7 +37,7 @@ BUILTIN_SAFE_LOOKUPS = frozenset({"env", "file", "template", "file_exists"})
 WarnCallback = Callable[[str, "Rule", "TaskDef"], None]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Scope:
     static_vars: dict[str, Any] = field(default_factory=dict)
     runtime_vars: list[str] = field(default_factory=list)

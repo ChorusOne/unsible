@@ -10,7 +10,7 @@ class PartedResult(TaskResult):
     script: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class PartedArgs:
     device: str
     number: int | None = None

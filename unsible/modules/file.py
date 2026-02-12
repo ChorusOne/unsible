@@ -8,7 +8,7 @@ class FileResult(TaskResult):
     path: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class FileArgs:
     path: str
     state: str = "file"

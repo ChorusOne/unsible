@@ -10,7 +10,7 @@ class DockerContainerInfoResult(TaskResult):
     exists: bool
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class DockerContainerInfoArgs:
     name: str
 

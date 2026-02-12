@@ -10,7 +10,7 @@ class IncludeVarsResult(TaskResult):
     ansible_facts: dict[str, Any]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class IncludeVarsArgs:
     vars: dict[str, Any]
 

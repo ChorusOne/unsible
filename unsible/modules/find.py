@@ -9,7 +9,7 @@ class FindResult(TaskResult):
     matched: int
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class FindArgs:
     paths: str | list[str]
     excludes: str | list[str] | None = None

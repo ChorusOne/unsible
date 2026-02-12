@@ -7,7 +7,7 @@ class TemplateResult(TaskResult):
     dest: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TemplateArgs:
     src: str
     dest: str

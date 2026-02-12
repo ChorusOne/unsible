@@ -47,7 +47,7 @@ def _extract_task_module(task_def: "TaskDef | HandlerTaskDef") -> str:
     raise ValueError("Unhandled")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TaskLocation:
     source_file: str
     task_module: str
@@ -82,7 +82,7 @@ class TaskLocation:
         raise ValueError("Unreachable")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Note:
     header: str
     file_path: str
@@ -90,7 +90,7 @@ class Note:
     labels: tuple[Label, ...] = ()
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class PlanError:
     message: str
     location: TaskLocation
@@ -113,7 +113,7 @@ class PlanError:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Label:
     line: int  # 0-indexed line in source file
     col: int  # 0-indexed start column
@@ -122,14 +122,14 @@ class Label:
     primary: bool = True
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Insertion:
     after_line: int  # 0-indexed, synthetic line appears after this source line
     text: str
     label: str = ""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Diagnostic:
     message: str
     rule: "Rule"
@@ -162,12 +162,12 @@ class Diagnostic:
         )
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Ok(Generic[T]):
     value: T
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Err:
     error: PlanError
 

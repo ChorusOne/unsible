@@ -8,7 +8,7 @@ class LineinfileResult(TaskResult):
     pass
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class LineinfileArgs:
     path: str
     line: str | None = None

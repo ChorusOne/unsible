@@ -17,12 +17,12 @@ if TYPE_CHECKING:
     from unsible.warning_filter import WarningFilter
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class LintOverride:
     ignore_files: list[str]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class UnsibleConfig:
     safe_lookup_plugins: frozenset[str]
     disabled_lints: frozenset[str]

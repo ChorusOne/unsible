@@ -9,6 +9,6 @@ class ScriptResult(TaskResult):
     stderr: str
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ScriptArgs:
     src: str

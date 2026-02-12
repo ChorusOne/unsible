@@ -10,7 +10,7 @@ class ServiceFactsResult(TaskResult):
     ansible_facts: dict[str, Any]
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ServiceFactsArgs:
     @classmethod
     def from_dict(cls, data: dict[str, Any]):

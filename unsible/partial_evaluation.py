@@ -301,7 +301,7 @@ def _extract_var_names_from_node(node) -> frozenset[str]:
     return frozenset(var_names)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TemplateAnalysis:
     ast: Any
     all_vars: frozenset[str]
@@ -336,12 +336,12 @@ def _result_to_bool(result: Any) -> bool:
     return bool(result)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Static(Generic[T]):
     value: T
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class RuntimeDependent:
     pass
 
@@ -349,24 +349,24 @@ class RuntimeDependent:
 EvalResult = Static[Any] | RuntimeDependent
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class RegisteredVar:
     module: str | None
     var_name: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RawDiagnostic:
     message: str
     rule: Rule
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class UndefinedVarDiagnostic(RawDiagnostic):
     vars: frozenset[str] = frozenset()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class InvalidFieldDiagnostic(RawDiagnostic):
     chain: tuple[SourcePosition, ...] = ()
 
@@ -422,7 +422,7 @@ def _validate_accesses(
     return warnings, None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AnalyzedValue:
     raw: MarkedStr | str
     analysis: TemplateAnalysis
@@ -500,7 +500,7 @@ class AnalyzedValue:
         return Static(rendered), warnings, None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AnalyzedCondition:
     raw: MarkedStr
     analysis: TemplateAnalysis
@@ -578,12 +578,12 @@ def is_static_value(value: Any) -> bool:
         return False
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class StaticLoop:
     items: list
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class TemplateListLoop:
     raw: list | str
     analyzed_items: list[AnalyzedValue | Any]
@@ -713,7 +713,7 @@ def _evaluate_leaves(
     return Static(result), warnings, None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AnalyzedStructure(Generic[RawT]):
     raw: RawT
     leaves: dict[tuple[str | int, ...], AnalyzedLeaf]

@@ -387,7 +387,7 @@ def register_ansible_filters(env: Environment):
     env.tests["failed"] = lambda value: isinstance(value, dict) and value.get("failed", False)
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ExecutionContext:
     check_mode: bool
     diff_mode: bool

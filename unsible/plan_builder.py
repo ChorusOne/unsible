@@ -1,7 +1,7 @@
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from jinja2 import Environment
 from yaml import YAMLError
@@ -79,7 +79,7 @@ def _when_clause_lines(
     return None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class ExecutionPlan:
     tasks: list[ResolvedTask]
     handlers: list[ResolvedHandler]
@@ -380,14 +380,14 @@ class PlanBuilder:
         conditions: list[AnalyzedCondition] = []
 
         if isinstance(parent_when, list):
-            conditions.extend(cast("list[AnalyzedCondition]", parent_when))
+            conditions.extend(parent_when)
         elif parent_when is not False:
-            conditions.append(cast(AnalyzedCondition, parent_when))
+            conditions.append(parent_when)
 
         if isinstance(child_when, list):
-            conditions.extend(cast("list[AnalyzedCondition]", child_when))
+            conditions.extend(child_when)
         elif child_when is not False:
-            conditions.append(cast(AnalyzedCondition, child_when))
+            conditions.append(child_when)
 
         if not conditions:
             return False
@@ -550,10 +550,7 @@ class PlanBuilder:
                     return Ok([])
                 if isinstance(result, Err):
                     return result
-                for r in result.value:
-                    r.loop = raw
-                    r.loop_var = loop_var
-                return result
+                return Ok([replace(r, loop=raw, loop_var=loop_var) for r in result.value])
 
     def _strip_loop_from_task_def(self, task_def: TaskDef) -> TaskDef:
         return replace(task_def, vars={}, loop=None, loop_var="item")

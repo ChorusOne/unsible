@@ -77,7 +77,7 @@ def resolve_role_dependencies(
     return result
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class Play:
     name: str | None
     hosts: list[str]

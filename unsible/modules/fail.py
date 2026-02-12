@@ -10,7 +10,7 @@ class FailResult(TaskResult):
     pass
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
 class FailArgs:
     msg: str = "Failed as requested from task"
 
