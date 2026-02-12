@@ -877,6 +877,8 @@ def _validate_static_field_access(
     current = context.get(var_name)
     if current is None:
         return None
+    if var_name in ("hostvars",):
+        return None
 
     if not isinstance(current, (dict, list)):
         return None
