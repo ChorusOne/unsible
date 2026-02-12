@@ -31,11 +31,21 @@ def _find_set_labels(analysis: TemplateAnalysis, lines: list[str]) -> tuple[Labe
     for node in analysis.ast.find_all(nodes.Assign):
         lineno = node.lineno - 1
         if 0 <= lineno < len(lines):
+            line = lines[lineno]
+            var_name = node.target.name if isinstance(node.target, nodes.Name) else None
+            col = 0
+            end_col = len(line)
+            if var_name:
+                set_keyword = "set " + var_name
+                idx = line.find(set_keyword)
+                if idx != -1:
+                    col = idx
+                    end_col = idx + len(set_keyword)
             labels.append(
                 Label(
                     line=lineno,
-                    col=0,
-                    end_col=len(lines[lineno]),
+                    col=col,
+                    end_col=end_col,
                     text="here",
                 )
             )
