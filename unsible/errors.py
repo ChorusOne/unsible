@@ -137,6 +137,7 @@ class Diagnostic:
     labels: tuple[Label, ...] = ()
     insertions: tuple[Insertion, ...] = ()
     notes: tuple[Note, ...] = ()
+    help: str | None = None
 
     @property
     def severity(self) -> "Severity":
@@ -151,6 +152,7 @@ class Diagnostic:
         labels: tuple[Label, ...] = (),
         insertions: tuple[Insertion, ...] = (),
         notes: tuple[Note, ...] = (),
+        help: str | None = None,
     ) -> "Diagnostic":
         return cls(
             message=message,
@@ -159,6 +161,7 @@ class Diagnostic:
             labels=labels,
             insertions=insertions,
             notes=notes,
+            help=help,
         )
 
 
@@ -215,10 +218,13 @@ def format_basic(item: PlanError | Diagnostic, host: str) -> str:
     if isinstance(item, Diagnostic):
         severity_char = "E" if item.severity == Severity.ERROR else "W"
         rule_suffix = "" if host == item.rule.id else f" [{item.rule.id}]"
+        help_text = f"\n   = help: {item.help}" if item.help else ""
         if loc_ctx:
             location, context = loc_ctx
-            return f" {severity_char} [{host}] In {location} {context}{rule_suffix}:\n   {item.message}{notes}"
-        return f"[{host}]{rule_suffix}: {item.message}{notes}"
+            return (
+                f" {severity_char} [{host}] In {location} {context}{rule_suffix}:\n   {item.message}{notes}{help_text}"
+            )
+        return f"[{host}]{rule_suffix}: {item.message}{notes}{help_text}"
     else:
         if loc_ctx:
             location, context = loc_ctx

@@ -80,6 +80,9 @@ class _HandlerIndex:
     def knows(self, name: str) -> bool:
         return name in self.handlers or name in self.listen_topics
 
+    def available_names(self) -> list[str]:
+        return sorted(set(self.handlers.keys()) | self.listen_topics)
+
 
 def _resolve_template(
     task_def: TemplateTaskDef,
@@ -115,11 +118,14 @@ def _check_notify(task_def: TaskDef, handler_index: _HandlerIndex) -> list[Diagn
         if analyzed.analysis.has_templates:
             continue
         if not handler_index.knows(analyzed.raw):
+            available = handler_index.available_names()
+            help_text = f"available handlers: {available}" if available else None
             diagnostics.append(
                 Diagnostic.from_task_def(
                     f"Task notifies unknown handler: '{analyzed.raw}'",
                     builtin_rules.UNKNOWN_HANDLER,
                     task_def,
+                    help=help_text,
                 )
             )
     return diagnostics

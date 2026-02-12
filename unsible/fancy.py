@@ -267,6 +267,10 @@ def format_fancy(item: PlanError | Diagnostic, host: str) -> str:
     for note in item.notes:
         out.extend(_render_note(note, gutter_width, c))
 
+    if isinstance(item, Diagnostic) and item.help:
+        pad = " " * (gutter_width + 1)
+        out.append(f"{pad}{c['blue']}={c['reset']} {c['bold']}help{c['reset']}: {item.help}")
+
     is_real_host = True
     if isinstance(item, Diagnostic) and host == item.rule.id:
         is_real_host = False
