@@ -20,6 +20,7 @@ from unsible.partial_evaluation import (
     AnalyzedValue,
     RegisteredVar,
     _eval_compiled_expression,
+    _find_optional_vars,
     _render_compiled_template,
     _render_template,
     analyze_template,
@@ -483,6 +484,10 @@ class PlanContext:
         if analyzed.analysis.uses_runtime_vars(frozenset(self.runtime_vars)):
             return value
         if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
+            return value
+        optional = _find_optional_vars(analyzed.analysis.ast)
+        required = analyzed.analysis.all_vars - optional
+        if required - frozenset(context) - frozenset(self._runtime_var_registry):
             return value
         if analyzed.compiled_expression is not None:
             return _eval_compiled_expression(self.jinja_env, analyzed.compiled_expression, context)

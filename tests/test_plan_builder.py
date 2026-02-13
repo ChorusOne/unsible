@@ -1529,3 +1529,78 @@ def test_when_null_length_reports_evaluation_error():
     assert isinstance(result, Err)
     assert "NoneType" in result.error.message
     assert "myvar" in result.error.message
+
+
+def test_undefined_variable_in_transitive_template_fails():
+    host_vars = {
+        "localhost": {
+            "suffix": "-alpine",
+            "docker_tag": "{{ version }}{{ suffix }}",
+            "docker_image": "registry.example.com/myapp",
+        }
+    }
+    group_vars = {}
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+
+    tasks = [
+        {
+            "name": "Run container",
+            "command": "docker pull {{ docker_image }}:{{ docker_tag }}",
+        }
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Err)
+    assert "docker_tag" in result.error.message
+    assert "'version' undefined" in result.error.message
+    assert any("expands to" in n for n in result.error.notes)
+    assert any("'version' is undefined" in n for n in result.error.notes)
+
+
+def test_undefined_variable_in_transitive_template_with_when_fails():
+    host_vars = {
+        "localhost": {
+            "suffix": "-alpine",
+            "docker_tag": "{{ version }}{{ suffix }}",
+            "docker_image": "registry.example.com/myapp",
+        }
+    }
+    group_vars = {}
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+
+    tasks = [
+        {
+            "name": "Run container",
+            "command": "docker pull {{ docker_image }}:{{ docker_tag }}",
+            "when": "not ansible_check_mode",
+        }
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Err)
+    assert "docker_tag" in result.error.message
+    assert "'version' undefined" in result.error.message
+
+
+def test_transitive_template_with_all_vars_defined_succeeds():
+    host_vars = {
+        "localhost": {
+            "version": "1.0.0",
+            "suffix": "-alpine",
+            "docker_tag": "{{ version }}{{ suffix }}",
+            "docker_image": "registry.example.com/myapp",
+        }
+    }
+    group_vars = {}
+    builder = make_builder("localhost", host_vars, group_vars, ".", {}, False, {}, frozenset(), [], ".")
+
+    tasks = [
+        {
+            "name": "Run container",
+            "command": "docker pull {{ docker_image }}:{{ docker_tag }}",
+        }
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert "1.0.0-alpine" in result.value.tasks[0].args._raw_params

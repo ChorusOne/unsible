@@ -13,6 +13,7 @@ from unsible.errors import (
     Err,
     FileNote,
     Label,
+    Note,
     Ok,
     Result,
     TaskLocation,
@@ -1023,11 +1024,12 @@ class PlanBuilder:
 
         source_lines = task_def._raw_dict.source_lines
         labels = find_var_labels(source_lines, task_def._raw_dict.mark.line, error.vars, restrict_to_lines)
+        notes = error.notes
         if not labels:
-            return Diagnostic.from_task_def(error.message, error.rule, task_def)
+            return Diagnostic.from_task_def(error.message, error.rule, task_def, notes=notes)
 
         location = replace(TaskLocation.from_task_def(task_def), line_start=labels[0].line)
-        return Diagnostic(message=error.message, rule=error.rule, location=location, labels=labels)
+        return Diagnostic(message=error.message, rule=error.rule, location=location, labels=labels, notes=notes)
 
     def _evaluate_template(
         self, value: TemplateInput | AnalyzedModuleArgs, task_def: TaskDef | HandlerTaskDef
@@ -1094,7 +1096,9 @@ class PlanBuilder:
             if not labels:
                 return Diagnostic.from_task_def(f"{error.message} (in template {source_path})", error.rule, task_def)
 
-            notes: tuple[FileNote, ...] = ()
+            all_notes: list[Note] = []
+            if isinstance(error, UndefinedVarDiagnostic) and error.notes:
+                all_notes.extend(error.notes)
             task_start = task_def._raw_dict.mark.line if task_def._raw_dict.mark else 0
             src_val = None
             assert isinstance(task_def, TemplateTaskDef)
@@ -1108,7 +1112,7 @@ class PlanBuilder:
                     end_col=src_val.mark.column + len(str(src_val)),
                     text="this template",
                 )
-                notes = (
+                all_notes.append(
                     FileNote(
                         header="from this task:",
                         file_path=task_def.source_file,
@@ -1127,7 +1131,7 @@ class PlanBuilder:
                 rule=error.rule,
                 location=location,
                 labels=labels,
-                notes=notes,
+                notes=tuple(all_notes),
             )
 
         return None

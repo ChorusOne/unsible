@@ -285,6 +285,60 @@ def _find_undefined_vars(
     return fast_optional, undefined
 
 
+@dataclass(frozen=True, slots=True)
+class TransitiveUndefined:
+    direct_var: str
+    chain: tuple[str, ...]
+    undefined: frozenset[str]
+
+
+def _find_transitive_undefined(
+    required_vars: frozenset[str],
+    context: dict,
+    known_vars: frozenset[str],
+    seen: frozenset[str] = frozenset(),
+) -> list[TransitiveUndefined]:
+    results: list[TransitiveUndefined] = []
+    for var in required_vars:
+        if var in seen:
+            continue
+        chain, undefined = _walk_chain(var, context, known_vars, seen | required_vars)
+        if undefined:
+            results.append(TransitiveUndefined(direct_var=var, chain=tuple(chain), undefined=undefined))
+    return results
+
+
+def _walk_chain(
+    var: str,
+    context: dict,
+    known_vars: frozenset[str],
+    seen: frozenset[str],
+) -> tuple[list[str], frozenset[str]]:
+    chain: list[str] = []
+    all_undefined: set[str] = set()
+    current = var
+    while True:
+        val = context.get(current)
+        if not isinstance(val, str) or "{{" not in val:
+            break
+        chain.append(f"'{current}' expands to `{val}`")
+        inner = analyze_template(val)
+        inner_optional = _find_optional_vars(inner.ast)
+        inner_required = inner.all_vars - inner_optional
+        inner_undefined = inner_required - frozenset(context) - known_vars
+        all_undefined.update(inner_undefined)
+        remaining = inner_required - inner_undefined - seen
+        if len(remaining) == 1:
+            current = next(iter(remaining))
+            continue
+        for dep in remaining:
+            sub_chain, sub_undef = _walk_chain(dep, context, known_vars, seen | {current})
+            chain.extend(sub_chain)
+            all_undefined.update(sub_undef)
+        break
+    return chain, frozenset(all_undefined)
+
+
 @functools.cache
 def _extract_var_names_from_node(node) -> frozenset[str]:
     var_names = set()
@@ -364,6 +418,7 @@ class RawDiagnostic:
 @dataclass(frozen=True, slots=True)
 class UndefinedVarDiagnostic(RawDiagnostic):
     vars: frozenset[str] = frozenset()
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -387,6 +442,20 @@ def _validate_template_vars(
         fvars = frozenset(undefined_vars)
         msg = f"{undefined_msg}: {sorted(undefined_vars)}"
         return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
+
+    transitive = _find_transitive_undefined(analysis.all_vars - optional_vars, context, known_vars)
+    if transitive:
+        all_direct = frozenset(t.direct_var for t in transitive)
+        all_undefined = frozenset().union(*(t.undefined for t in transitive))
+        notes: list[str] = []
+        for t in transitive:
+            notes.extend(t.chain)
+            for u in sorted(t.undefined):
+                notes.append(f"'{u}' is undefined")
+        var_list = ", ".join(f"'{v}'" for v in sorted(all_direct))
+        undef_list = ", ".join(f"'{v}'" for v in sorted(all_undefined))
+        msg = f"Could not resolve {var_list}: {undef_list} undefined"
+        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, all_direct, tuple(notes))
 
     return _validate_accesses(analysis, optional_vars, context, runtime_var_registry)
 

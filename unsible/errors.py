@@ -66,6 +66,7 @@ class TaskLocation:
 
         if isinstance(task_def, (TaskDefBase, HandlerTaskDef)):
             raw = task_def._raw_dict
+            # assert raw.mark is not None, f"_raw_dict.mark is None for {task_def.source_file}"
             return cls(
                 source_file=task_def.source_file,
                 task_module=_extract_task_module(task_def),
