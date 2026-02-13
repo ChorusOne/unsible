@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass, field
+from typing import Any
 
 from unsible.ansible_config import find_ansible_cfg, parse_ansible_cfg
 from unsible.inventory import HashBehaviour, _merge_vars
@@ -109,8 +110,8 @@ class Play:
             if "hash_behaviour" in cfg and cfg["hash_behaviour"] == "merge":
                 hash_behaviour = HashBehaviour.MERGE
 
-        role_defaults_merged = {}
-        vars_over_defaults = {}
+        role_defaults_merged: dict[str, Any] = {}
+        vars_over_defaults: dict[str, Any] = {}
         resolved_roles = []
 
         if "roles" in play_dict:

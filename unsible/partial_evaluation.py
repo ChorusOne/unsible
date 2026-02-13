@@ -3,7 +3,7 @@ import functools
 import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Generic, TypeAlias, TypeVar
+from typing import Any, Generic, TypeAlias, TypeVar, cast
 
 from jinja2 import Environment, meta, nodes
 from jinja2.utils import consume
@@ -59,7 +59,7 @@ def _parse_template(template: str):
 
 def _eval_compiled_expression(env: Environment, code: Any, context: Mapping[str, Any]) -> Any:
     template = env.template_class.from_code(env, code, env.globals, None)
-    ctx = template.new_context(context, shared=True)
+    ctx = template.new_context(cast(dict[str, Any], context), shared=True)
     consume(template.root_render_func(ctx))
     return ctx.vars["result"]
 
@@ -73,7 +73,7 @@ def _render_template(env: Environment, template_str: str, context: Mapping[str, 
 
 def _render_compiled_template(env: Environment, code: Any, context: Mapping[str, Any]) -> str:
     template = env.template_class.from_code(env, code, env.globals, None)
-    ctx = template.new_context(context, shared=True)
+    ctx = template.new_context(cast(dict[str, Any], context), shared=True)
     return env.concat(template.root_render_func(ctx))
 
 
@@ -294,7 +294,7 @@ def _extract_var_names_from_node(node) -> frozenset[str]:
         var_names.add(node.name)
     elif isinstance(node, nodes.Getattr) or _is_const_str_getitem(node):
         current: nodes.Expr = node
-        while isinstance(current, nodes.Getattr) or _is_const_str_getitem(current):
+        while isinstance(current, (nodes.Getattr, nodes.Getitem)):
             current = current.node
         if isinstance(current, nodes.Name):
             var_names.add(current.name)

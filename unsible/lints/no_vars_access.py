@@ -9,12 +9,11 @@ from unsible.diagnostic_helpers import (
 )
 from unsible.errors import Diagnostic, FileNote, Label, TaskLocation
 from unsible.marked_yaml import MarkedStr
-from unsible.partial_evaluation import VarAccess
 from unsible.rule import Rule, Severity
 from unsible.task_def import ModuleTaskDef, StaticTemplateSource, TemplateTaskDef
 
 if TYPE_CHECKING:
-    from unsible.partial_evaluation import TemplateAnalysis
+    from unsible.partial_evaluation import TemplateAnalysis, VarAccess
     from unsible.task_def import TaskDef
 
 RULE = Rule(

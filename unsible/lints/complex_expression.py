@@ -160,10 +160,10 @@ def check(task_def: TaskDef) -> list[Diagnostic]:
     when = task_def.when
     if isinstance(when, list):
         conditions = when
-    elif hasattr(when, "analysis"):
-        conditions = [when]
-    else:
+    elif isinstance(when, bool):
         conditions = []
+    else:
+        conditions = [when]
 
     for cond in conditions:
         result = _is_complex(cond.analysis)

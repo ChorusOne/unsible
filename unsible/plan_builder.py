@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -238,7 +239,11 @@ class PlanBuilder:
             analyzed_when = task_def.when
 
             if has_loop:
-                when_conditions = analyzed_when if isinstance(analyzed_when, list) else [analyzed_when]
+                when_conditions: Sequence[AnalyzedCondition | bool]
+                if isinstance(analyzed_when, list):
+                    when_conditions = analyzed_when
+                else:
+                    when_conditions = [analyzed_when]
 
                 for condition in when_conditions:
                     if condition is False:
