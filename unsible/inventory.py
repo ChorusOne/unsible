@@ -1,3 +1,4 @@
+import functools
 import json
 import shlex
 from dataclasses import dataclass, field, replace
@@ -31,6 +32,9 @@ class Inventory:
     group_children: dict[str, list[str]] = field(default_factory=dict)
     inventory_dir: str = ""
     hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
+
+    def __hash__(self) -> int:
+        return id(self)
 
 
 def parse_inventory(content: str) -> Inventory:
@@ -397,11 +401,9 @@ def load_inventory_with_limit(
     return inventory
 
 
+@functools.cache
 def get_host_groups(inventory: Inventory, hostname: str) -> list[str]:
-    groups = []
-    for group_name, group_hosts in inventory.groups.items():
-        if hostname in group_hosts:
-            groups.append(group_name)
+    groups = [name for name, hosts in inventory.groups.items() if hostname in hosts]
     return groups
 
 

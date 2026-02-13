@@ -59,6 +59,7 @@ def _parse_template(template: str):
 
 def _eval_compiled_expression(env: Environment, code: Any, context: Mapping[str, Any]) -> Any:
     template = env.template_class.from_code(env, code, env.globals, None)
+    # TODO: avoid this new ctx?
     ctx = template.new_context(cast(dict[str, Any], context), shared=True)
     consume(template.root_render_func(ctx))
     return ctx.vars["result"]
@@ -73,6 +74,7 @@ def _render_template(env: Environment, template_str: str, context: Mapping[str, 
 
 def _render_compiled_template(env: Environment, code: Any, context: Mapping[str, Any]) -> str:
     template = env.template_class.from_code(env, code, env.globals, None)
+    # TODO: avoid this new ctx?
     ctx = template.new_context(cast(dict[str, Any], context), shared=True)
     return env.concat(template.root_render_func(ctx))
 
@@ -276,11 +278,16 @@ def _find_undefined_vars(
     ast, all_vars: frozenset[str], context: Mapping[str, Any], known_vars: frozenset[str], evaluate_branches: bool
 ) -> tuple[frozenset[str], frozenset[str]]:
     fast_optional = _find_optional_vars(ast)
-    undefined = all_vars - fast_optional - frozenset(context) - known_vars
+    candidate = all_vars - fast_optional - known_vars
+    if not candidate:
+        return fast_optional, frozenset()
+
+    undefined = frozenset(v for v in candidate if v not in context)
 
     if undefined and evaluate_branches:
         all_optional = _find_all_optional_vars(ast, context, evaluate_branches)
-        undefined = all_vars - all_optional - frozenset(context) - known_vars
+        candidate = all_vars - all_optional - known_vars
+        undefined = frozenset(v for v in candidate if v not in context)
         return all_optional, undefined
 
     return fast_optional, undefined

@@ -170,13 +170,14 @@ class PlanContext:
     ):
         parent = self._scope_stack[-1]
 
-        new_static = parent.static_vars.copy()
-        changed_var_names = set()
+        changed_var_names: set[str] = set()
         context_changed = False
         if vars:
-            new_static.update(vars)
+            new_static = {**parent.static_vars, **vars}
             changed_var_names = set(vars.keys())
             context_changed = True
+        else:
+            new_static = parent.static_vars
 
         effective_role = role if role is not None else parent.role
         if effective_role != parent.role:
@@ -185,7 +186,7 @@ class PlanContext:
         if context_changed:
             self._invalidate_resolving_context()
 
-        runtime_vars_list = []
+        runtime_vars_list: list[str] = []
         if runtime_vars:
             for var_name in runtime_vars:
                 self._runtime_var_registry[var_name] = RegisteredVar(module=None, var_name=var_name)
