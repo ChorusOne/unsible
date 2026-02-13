@@ -10,20 +10,22 @@ import yaml.parser
 
 class MarkedStr(str):
     mark: pyyaml.Mark
+    end_mark: pyyaml.Mark
 
-    def __new__(cls, value, mark):
+    def __new__(cls, value, mark, end_mark):
         obj = str.__new__(cls, value)
         obj.mark = mark
+        obj.end_mark = end_mark
         return obj
 
     def __copy__(self):
-        return MarkedStr(str(self), self.mark)
+        return MarkedStr(str(self), self.mark, self.end_mark)
 
     def __deepcopy__(self, memo):
-        return MarkedStr(str(self), self.mark)
+        return MarkedStr(str(self), self.mark, self.end_mark)
 
     def __reduce__(self):
-        return (MarkedStr, (str(self), self.mark))
+        return (MarkedStr, (str(self), self.mark, self.end_mark))
 
 
 class MarkedInt(int):
@@ -72,11 +74,13 @@ MarkedValue: TypeAlias = "MarkedStr | MarkedInt | MarkedFloat | MarkedDict | boo
 
 class MarkedDict(dict):
     mark: pyyaml.Mark
+    end_mark: pyyaml.Mark
     source_lines: tuple[str, ...]
 
-    def __init__(self, value, mark, source_lines=()):
+    def __init__(self, value, mark, end_mark, source_lines):
         super().__init__(value)
         self.mark = mark
+        self.end_mark = end_mark
         self.source_lines = source_lines
 
     # TODO: this str is because we inject data into the
@@ -92,7 +96,7 @@ class MarkedDict(dict):
         return super().get(key, default)
 
     def __copy__(self):
-        return MarkedDict(dict(self), self.mark, self.source_lines)
+        return MarkedDict(dict(self), self.mark, self.end_mark, self.source_lines)
 
     def __deepcopy__(self, memo):
         import copy
@@ -100,6 +104,7 @@ class MarkedDict(dict):
         return MarkedDict(
             {copy.deepcopy(k, memo): copy.deepcopy(v, memo) for k, v in self.items()},
             self.mark,
+            self.end_mark,
             self.source_lines,
         )
 
@@ -138,7 +143,7 @@ class UnsibleLoader(pyyaml.CSafeLoader):
             case bool():
                 return obj
             case str():
-                return MarkedStr(obj, mark)
+                return MarkedStr(obj, mark, node.end_mark)
             case int():
                 return MarkedInt(obj, mark, node.value)
             case float():
@@ -167,7 +172,7 @@ class UnsibleLoader(pyyaml.CSafeLoader):
 
         end_line = node.end_mark.line if node.end_mark else (node.start_mark.line + 1)
         source_lines = self._source_lines[node.start_mark.line : end_line]
-        data = MarkedDict({}, node.start_mark, source_lines)
+        data = MarkedDict({}, node.start_mark, node.end_mark, source_lines)
         yield data
         data.update(self.construct_mapping(node))
 

@@ -20,11 +20,13 @@ def _mark_recursive(obj):
         return MarkedDict(
             {_mark_recursive(k): _mark_recursive(v) for k, v in obj.items()},
             _DUMMY_MARK,
+            _DUMMY_MARK,
+            (),
         )
     if isinstance(obj, list):
         return [_mark_recursive(item) for item in obj]
     if isinstance(obj, str) and not isinstance(obj, MarkedStr):
-        return MarkedStr(obj, _DUMMY_MARK)
+        return MarkedStr(obj, _DUMMY_MARK, _DUMMY_MARK)
     if isinstance(obj, bool):
         return obj
     if isinstance(obj, int) and not isinstance(obj, MarkedInt):

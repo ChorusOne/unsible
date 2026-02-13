@@ -202,14 +202,14 @@ class PlayResolver:
             return task_def, diagnostics
 
         for td in role_task_dicts:
-            td[MarkedStr("_role", None)] = role_name
+            td[MarkedStr("_role", None, None)] = role_name
 
         role_source = f"roles/{role_name}/tasks/{tasks_from or 'main'}.yml"
         children = parse_tasks(role_task_dicts, role_source)
 
         role_handler_dicts = load_role_handlers(role_name, self.playbook_dir)
         for hd in role_handler_dicts:
-            hd[MarkedStr("_role", None)] = role_name
+            hd[MarkedStr("_role", None, None)] = role_name
         handler_defs = parse_handlers(role_handler_dicts, role_source) if role_handler_dicts else []
 
         for handler_def in handler_defs:

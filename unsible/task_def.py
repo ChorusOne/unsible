@@ -73,7 +73,7 @@ class ModuleTaskDef(TaskDefBase):
 def _empty_module_args() -> "AnalyzedModuleArgs":
     from unsible.partial_evaluation import analyze_structure
 
-    return analyze_structure(MarkedDict({}, None))
+    return analyze_structure(MarkedDict({}, None, None, ()))
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +142,7 @@ class HandlerTaskDef:
     loop_var: str = "item"
     source_file: str = ""
     role: str | None = None
-    _raw_dict: MarkedDict = field(default_factory=lambda: MarkedDict({}, None), repr=False)
+    _raw_dict: MarkedDict = field(default_factory=lambda: MarkedDict({}, None, None, ()), repr=False)
 
 
 TaskDef = (
@@ -164,7 +164,8 @@ def parse_tasks(task_dicts: list[MarkedDict], source_file: str) -> list[TaskDef]
 def set_source_file_recursive(task_list: list[MarkedDict], source_file: str, only_if_missing: bool = False) -> None:
     for task in task_list:
         if not only_if_missing or "_source_file" not in task:
-            task[MarkedStr("_source_file", None)] = source_file
+            # FIXME
+            task[MarkedStr("_source_file", None, None)] = source_file
         if "block" in task:
             set_source_file_recursive(task["block"], source_file, only_if_missing)
 
@@ -387,10 +388,10 @@ def parse_task_def(task_dict: MarkedDict) -> TaskDef:
         raw_args = task_dict.get(module_key, {})
         if isinstance(raw_args, MarkedStr):
             raw_args = parse_module_string_args("template", raw_args)
-        raw_args = raw_args or MarkedDict({}, None)
+        raw_args = raw_args or MarkedDict({}, None, None, ())
 
         src = raw_args.get("src", "")
-        remaining = MarkedDict({k: v for k, v in raw_args.items() if k != "src"}, raw_args.mark)
+        remaining = MarkedDict({k: v for k, v in raw_args.items() if k != "src"}, raw_args.mark, raw_args.end_mark, ())
 
         source: StaticTemplateSource | DynamicTemplateSource
         if isinstance(src, str) and "{{" not in src:
@@ -409,7 +410,7 @@ def parse_task_def(task_dict: MarkedDict) -> TaskDef:
     if raw_module_args is None:
         # some modules like service_facts or postgresql ping
         # may take `null` as argument
-        module_args: MarkedDict | MarkedStr = MarkedDict({}, None)
+        module_args: MarkedDict | MarkedStr = MarkedDict({}, None, None, ())
     else:
         module_args = raw_module_args
 
@@ -448,7 +449,7 @@ def parse_handler_def(handler_dict: MarkedDict) -> HandlerTaskDef:
 
     raw_module_args = handler_dict.get(module_key, {})
     if raw_module_args is None:
-        module_args: MarkedDict | MarkedStr = MarkedDict({}, None)
+        module_args: MarkedDict | MarkedStr = MarkedDict({}, None, None, ())
     else:
         module_args = raw_module_args
 

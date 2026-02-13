@@ -15,7 +15,8 @@ from unsible.task_def import parse_task_def, parse_tasks
 
 def _parse(raw: dict):
     raw = _mark_recursive(raw)
-    raw.setdefault(MarkedStr("_source_file", None), "(test)")
+    # huh
+    raw.setdefault(MarkedStr("_source_file", None, None), "(test)")
     return parse_task_def(raw)
 
 

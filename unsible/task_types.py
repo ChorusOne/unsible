@@ -109,8 +109,9 @@ def _split_args_respecting_jinja(args_str: str) -> list[str]:
 
 def parse_module_string_args(module: str, args_str: MarkedStr) -> MarkedDict:
     mark = args_str.mark
-    ms = lambda s: MarkedStr(s, mark)
-    md = lambda d: MarkedDict(d, mark)
+    emark = args_str.end_mark
+    ms = lambda s: MarkedStr(s, mark, emark)
+    md = lambda d: MarkedDict(d, mark, emark, ())
 
     if module in ("include_tasks", "import_tasks"):
         return md({ms("file"): args_str})
@@ -122,7 +123,10 @@ def parse_module_string_args(module: str, args_str: MarkedStr) -> MarkedDict:
     info = get_module_info(module)
     if info and info.string_args:
         return md(
-            {ms(k): MarkedStr(v, mark) if isinstance(v, str) else v for k, v in info.string_args(args_str).items()}
+            {
+                ms(k): MarkedStr(v, mark, emark) if isinstance(v, str) else v
+                for k, v in info.string_args(args_str).items()
+            }
         )
 
     parts = _split_args_respecting_jinja(args_str)

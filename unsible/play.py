@@ -154,14 +154,18 @@ class Play:
         for role_name, when_cond, metadata in resolved_roles:
             include_role_task: MarkedDict = MarkedDict(
                 {
-                    MarkedStr("include_role", None): MarkedDict({MarkedStr("name", None): role_name}, None),
-                    MarkedStr("_role", None): role_name,
-                    MarkedStr("_source_file", None): playbook_filename,
+                    MarkedStr("include_role", None, None): MarkedDict(
+                        {MarkedStr("name", None, None): role_name}, None, None, ()
+                    ),
+                    MarkedStr("_role", None, None): role_name,
+                    MarkedStr("_source_file", None, None): playbook_filename,
                 },
                 None,
+                None,
+                (),
             )
             if when_cond:
-                include_role_task[MarkedStr("when", None)] = when_cond
+                include_role_task[MarkedStr("when", None, None)] = when_cond
             if metadata:
                 include_role_task.update(metadata)
 
