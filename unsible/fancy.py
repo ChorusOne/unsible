@@ -238,7 +238,11 @@ def format_fancy(item: Diagnostic) -> str:
 
         source = _read_source_lines(loc.source_file)
         if source is not None:
-            task_start, task_end = _find_task_extent(source, loc.line_start)
+            if loc.line_end is not None:
+                task_start = loc.line_start
+                task_end = max(loc.line_end - 1, task_start)
+            else:
+                task_start, task_end = _find_task_extent(source, loc.line_start)
 
             if has_annotations:
                 all_lines = [lbl.line for lbl in labels] + [ins.after_line for ins in insertions]
@@ -276,10 +280,10 @@ def format_fancy(item: Diagnostic) -> str:
 # --- generic helpers for lints building annotations ---
 
 
-def find_module_key(raw_dict: "MarkedDict", module_key: str) -> tuple[int, int, str] | None:
+def find_module_key(raw_dict: "MarkedDict", module_key: str) -> tuple[int, int, int] | None:
     for key in raw_dict.keys():
         if str(key) == module_key and key.mark is not None:
-            return key.mark.line, key.mark.column, module_key
+            return key.mark.line, key.mark.column, key.end_mark.column
     return None
 
 

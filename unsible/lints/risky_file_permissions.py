@@ -25,9 +25,9 @@ def _build_annotations(
     mk = find_module_key(task_def._raw_dict, task_def.module_key)
     if mk is None:
         return (), ()
-    line, col, key_str = mk
+    line, col, end_col = mk
 
-    label = Label(line=line, col=col, end_col=col + len(key_str), text="in this task")
+    label = Label(line=line, col=col, end_col=end_col, text="in this task")
 
     raw = task_def.module_args.raw
     if not isinstance(raw, dict):

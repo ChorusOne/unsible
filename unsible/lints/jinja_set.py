@@ -70,7 +70,7 @@ def _build_task_note(task_def: TaskDef) -> FileNote | None:
             Label(
                 line=src_val.mark.line,
                 col=src_val.mark.column,
-                end_col=src_val.mark.column + len(str(src_val)),
+                end_col=src_val.end_mark.column,
                 text="this template",
             ),
         ),

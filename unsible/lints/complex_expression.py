@@ -111,7 +111,7 @@ def _find_key_labels(task_def: ModuleTaskDef | TemplateTaskDef, key_name: str) -
                 Label(
                     line=k.mark.line,
                     col=k.mark.column,
-                    end_col=k.mark.column + len(key_name),
+                    end_col=k.end_mark.column,
                     text="complex expression",
                     keep_lines=_keep_lines(raw_args.get(k), k.mark.line),
                 ),
@@ -130,7 +130,7 @@ def _find_when_labels(task_def: object) -> tuple[Label, ...]:
                 Label(
                     line=k.mark.line,
                     col=k.mark.column,
-                    end_col=k.mark.column + len("when"),
+                    end_col=k.end_mark.column,
                     text="complex expression",
                     keep_lines=_keep_lines(task_def._raw_dict.get(k), k.mark.line),
                 ),

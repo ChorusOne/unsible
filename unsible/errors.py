@@ -56,6 +56,7 @@ class TaskLocation:
     task_name: str | None = None
     task_role: str | None = None
     line_start: int | None = None
+    line_end: int | None = None
 
     @classmethod
     def from_task_def(cls, task_def: "TaskDef | HandlerTaskDef") -> "TaskLocation":
@@ -63,22 +64,15 @@ class TaskLocation:
 
         assert task_def is not None, "task_def must not be None"
 
-        if isinstance(task_def, TaskDefBase):
+        if isinstance(task_def, (TaskDefBase, HandlerTaskDef)):
+            raw = task_def._raw_dict
             return cls(
                 source_file=task_def.source_file,
                 task_module=_extract_task_module(task_def),
                 task_name=task_def.name,
                 task_role=task_def.role,
-                line_start=task_def._raw_dict.mark.line if task_def._raw_dict.mark else None,
-            )
-
-        if isinstance(task_def, HandlerTaskDef):
-            return cls(
-                source_file=task_def.source_file,
-                task_module=_extract_task_module(task_def),
-                task_name=task_def.name,
-                task_role=task_def.role,
-                line_start=task_def._raw_dict.mark.line if task_def._raw_dict.mark else None,
+                line_start=raw.mark.line if raw.mark else None,
+                line_end=raw.end_mark.line if raw.end_mark else None,
             )
 
         raise ValueError("Unreachable")

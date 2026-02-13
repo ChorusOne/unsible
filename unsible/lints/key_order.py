@@ -42,13 +42,13 @@ def check(task_def: TaskDef) -> list[Diagnostic]:
                         Label(
                             line=actual_key.mark.line,
                             col=actual_key.mark.column,
-                            end_col=actual_key.mark.column + len(actual),
+                            end_col=actual_key.end_mark.column,
                             text=f"expected '{exp}' here",
                         ),
                         Label(
                             line=exp_key.mark.line,
                             col=exp_key.mark.column,
-                            end_col=exp_key.mark.column + len(exp),
+                            end_col=exp_key.end_mark.column,
                             text="move this up",
                             primary=False,
                         ),
