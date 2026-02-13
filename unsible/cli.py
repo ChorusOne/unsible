@@ -164,7 +164,7 @@ def cmd_eval(args) -> None:
         sys.exit(1)
 
     dead: set[str] = set()
-    cache = InventoryCache(inv.group_vars.get("all", {}), extra_vars)
+    cache = InventoryCache()
 
     for play in plays:
         prepared = prepare_play(play, inv, extra_vars)
@@ -178,8 +178,6 @@ def cmd_eval(args) -> None:
             host_patterns = ", ".join(str(h) for h in play.play.hosts)
             print(f"Play {play_name} matched 0 hosts (targeting: {host_patterns})")
             continue
-
-        cache.prepare_play(play.play.vars)
 
         if not quiet:
             print(f"  Validating {prepared.task_count} task(s) for {prepared.host_count} host(s)")

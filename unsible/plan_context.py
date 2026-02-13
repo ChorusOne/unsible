@@ -1,5 +1,6 @@
 import os
 import sys
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,17 +18,13 @@ from unsible.lib import (
 )
 from unsible.partial_evaluation import (
     JINJA_ENV,
-    AnalyzedValue,
     RegisteredVar,
-    _eval_compiled_expression,
-    _find_optional_vars,
-    _render_compiled_template,
     _render_template,
-    analyze_template,
 )
 from unsible.play import find_role_base
 from unsible.resolver import resolve_tasks_path as _resolve_tasks_path
 from unsible.resolver import resolve_template_path as _resolve_template_path
+from unsible.resolving_context import ResolvingContext
 from unsible.rule import Rule
 from unsible.task_def import TaskDef
 
@@ -45,53 +42,6 @@ class Scope:
     changed_var_names: set[str] = field(default_factory=set)
     role: str | None = None
     source_file: str | None = None
-
-
-def _collect_deps(value: Any) -> frozenset[str]:
-    result: set[str] = set()
-    _collect_deps_into(value, result)
-    return frozenset(result)
-
-
-def _collect_deps_into(value: Any, out: set[str]) -> None:
-    if isinstance(value, str):
-        if "{{" not in value and "{%" not in value:
-            return
-        out.update(analyze_template(value).all_vars)
-    elif isinstance(value, dict):
-        for v in value.values():
-            _collect_deps_into(v, out)
-    elif isinstance(value, list):
-        for item in value:
-            _collect_deps_into(item, out)
-
-
-ScannedVarDeps = tuple[dict[str, frozenset[str]], set[str]]
-
-
-def _scan_var_deps(
-    vars_dict: dict[str, Any],
-) -> ScannedVarDeps:
-    template_deps: dict[str, frozenset[str]] = {}
-    nested_template_keys: set[str] = set()
-    for key, value in vars_dict.items():
-        if isinstance(value, str) and ("{{" in value or "{%" in value):
-            deps = analyze_template(value).all_vars
-            if deps:
-                template_deps[key] = deps
-        elif isinstance(value, (dict, list)):
-            deps = _collect_deps(value)
-            if deps:
-                template_deps[key] = deps
-                nested_template_keys.add(key)
-    return template_deps, nested_template_keys
-
-
-def scan_shared_var_deps(*var_dicts: dict[str, Any]) -> ScannedVarDeps:
-    merged: dict[str, Any] = {}
-    for d in var_dicts:
-        merged.update(d)
-    return _scan_var_deps(merged)
 
 
 def make_jinja_env(playbook_dir: str) -> Environment:
@@ -115,44 +65,13 @@ def make_jinja_env(playbook_dir: str) -> Environment:
 
 
 class InventoryCache:
-    def __init__(self, all_group_vars: dict, extra_vars: dict) -> None:
-        self._base_deps: ScannedVarDeps = scan_shared_var_deps(all_group_vars, extra_vars)
+    def __init__(self) -> None:
         self._jinja_envs: dict[str, Environment] = {}
-        self._play_deps: ScannedVarDeps = ({}, set())
-        self._play_var_keys: frozenset[str] = frozenset()
-        self._host_inv_deps: dict[str, ScannedVarDeps] = {}
-        self._host_scanned_keys: dict[str, set[str]] = {}
 
     def get_jinja_env(self, playbook_dir: str) -> Environment:
         if playbook_dir not in self._jinja_envs:
             self._jinja_envs[playbook_dir] = make_jinja_env(playbook_dir)
         return self._jinja_envs[playbook_dir]
-
-    def prepare_play(self, play_vars: dict) -> None:
-        self._play_var_keys = frozenset(play_vars.keys())
-        self._play_deps = _scan_var_deps(play_vars)
-
-    def get_merged_deps(self, host: str, host_vars: dict) -> ScannedVarDeps:
-        full = host_vars.get(host, {})
-        inv_keys = set(full.keys()) - self._play_var_keys
-
-        if host not in self._host_inv_deps:
-            self._host_inv_deps[host] = _scan_var_deps({k: full[k] for k in inv_keys})
-            self._host_scanned_keys[host] = inv_keys
-        else:
-            new_keys = inv_keys - self._host_scanned_keys[host]
-            if new_keys:
-                new_dep = _scan_var_deps({k: full[k] for k in new_keys})
-                old = self._host_inv_deps[host]
-                self._host_inv_deps[host] = ({**old[0], **new_dep[0]}, old[1] | new_dep[1])
-                self._host_scanned_keys[host] |= new_keys
-
-        base = self._base_deps
-        play = self._play_deps
-        host_dep = self._host_inv_deps[host]
-        merged_deps = {**base[0], **host_dep[0], **play[0]}
-        merged_nested = base[1] | host_dep[1] | play[1]
-        return (merged_deps, merged_nested)
 
 
 class PlanContext:
@@ -168,7 +87,6 @@ class PlanContext:
         extra_vars: dict,
         safe_lookup_plugins: frozenset[str],
         inventory_dir: str,
-        shared_var_deps: ScannedVarDeps,
         jinja_env: Environment,
     ):
         self.host = host
@@ -192,11 +110,6 @@ class PlanContext:
         }
 
         self._lookup_plugin_cache: dict[tuple[str, str | None], Any] = {}
-        self._mutation_gen: int = 0
-        self._scope_gen: int = 0
-        self._var_mutated_at: dict[str, int] = {}
-        self._var_cache: dict[str, tuple[Any, int]] = {}
-        self._context_cache: tuple[dict[str, Any], int] | None = None
 
         initial_vars = {
             **group_vars,
@@ -213,8 +126,6 @@ class PlanContext:
             **extra_vars,
         }
 
-        self._template_deps, self._nested_template_keys = shared_var_deps
-
         initial_scope = Scope(static_vars=initial_vars)
         self._scope_stack: list[Scope] = [initial_scope]
         self._runtime_var_registry: dict[str, RegisteredVar] = {
@@ -222,19 +133,33 @@ class PlanContext:
             "ansible_kernel": RegisteredVar(module=None, var_name="ansible_kernel"),
         }
 
+        self._resolving_context: ResolvingContext | None = None
+
         self.current_task_def: TaskDef | None = None
 
     def warn(self, message: str, rule: Rule, task_def: "TaskDef"):
         self._warn(message, rule, task_def)
 
-    def _invalidate_caches(self):
-        self._scope_gen += 1
-        self._context_cache = None
+    def _invalidate_resolving_context(self):
+        self._resolving_context = None
 
-    def _mark_vars_mutated(self, names: set[str]):
-        self._mutation_gen += 1
-        for name in names:
-            self._var_mutated_at[name] = self._mutation_gen
+    def _get_resolving_context(self) -> ResolvingContext:
+        if self._resolving_context is None:
+            raw = {
+                **self._jinja_globals,
+                **self.static_vars,
+            }
+            raw.setdefault("ansible_host", self.host)
+            raw.setdefault("ansible_hostname", self.host)
+            if self.role:
+                raw["role_path"] = str(Path(self.playbook_dir) / "roles" / self.role)
+            self._resolving_context = ResolvingContext(
+                raw_vars=raw,
+                jinja_env=self.jinja_env,
+                runtime_var_registry=self._runtime_var_registry,
+                safe_lookup_names=self.safe_lookup_names,
+            )
+        return self._resolving_context
 
     def push_scope(
         self,
@@ -251,7 +176,6 @@ class PlanContext:
         if vars:
             new_static.update(vars)
             changed_var_names = set(vars.keys())
-            self._mark_vars_mutated(changed_var_names)
             context_changed = True
 
         effective_role = role if role is not None else parent.role
@@ -259,7 +183,7 @@ class PlanContext:
             context_changed = True
 
         if context_changed:
-            self._invalidate_caches()
+            self._invalidate_resolving_context()
 
         runtime_vars_list = []
         if runtime_vars:
@@ -283,12 +207,10 @@ class PlanContext:
         for var_name in scope.runtime_vars:
             self._runtime_var_registry.pop(var_name, None)
         context_changed = bool(scope.changed_var_names)
-        if scope.changed_var_names:
-            self._mark_vars_mutated(scope.changed_var_names)
         if not context_changed and scope.role != self._scope_stack[-1].role:
             context_changed = True
         if context_changed:
-            self._invalidate_caches()
+            self._invalidate_resolving_context()
 
     @contextmanager
     def scoped(
@@ -333,34 +255,12 @@ class PlanContext:
 
     def register_static_var(self, name: str, value: Any):
         self.current_scope.static_vars[name] = value
-        self._invalidate_caches()
+        self._invalidate_resolving_context()
 
     def register_static_var_global(self, name: str, value: Any):
         for scope in self._scope_stack:
             scope.static_vars[name] = value
-        self._invalidate_caches()
-        self._mark_vars_mutated({name})
-        self._update_var_deps(name, value)
-
-    def _update_var_deps(self, name: str, value: Any):
-        if isinstance(value, str) and ("{{" in value or "{%" in value):
-            deps = analyze_template(value).all_vars
-            if deps:
-                self._template_deps[name] = deps
-            else:
-                self._template_deps.pop(name, None)
-            self._nested_template_keys.discard(name)
-        elif isinstance(value, (dict, list)):
-            deps = _collect_deps(value)
-            if deps:
-                self._template_deps[name] = deps
-                self._nested_template_keys.add(name)
-            else:
-                self._template_deps.pop(name, None)
-                self._nested_template_keys.discard(name)
-        else:
-            self._template_deps.pop(name, None)
-            self._nested_template_keys.discard(name)
+        self._invalidate_resolving_context()
 
     def register_runtime_var(self, name: str, module: str | None = None):
         self._runtime_var_registry[name] = RegisteredVar(module=module, var_name=name)
@@ -396,142 +296,20 @@ class PlanContext:
     def resolve_tasks_path(self, src: str) -> Path | None:
         return _resolve_tasks_path(src, self.playbook_dir, self.role, self.source_file)
 
-    def build_context(self, extra_vars: dict | None = None) -> dict:
-        if extra_vars is None and self._context_cache is not None:
-            cached_ctx, cached_gen = self._context_cache
-            if cached_gen == self._scope_gen:
-                return cached_ctx
-
-        static = self.static_vars
-        context_data = {
-            **self._jinja_globals,
-            **static,
-            "inventory_hostname": self.host,
-            "inventory_hostname_short": self.host,
-            "inventory_dir": self.inventory_dir,
-            "groups": self.groups,
-            "ansible_check_mode": self.check_mode,
-            "ansible_managed": "Ansible managed",
-        }
+    def build_context(self, extra_vars: dict | None = None) -> ResolvingContext:
+        ctx = self._get_resolving_context()
         if extra_vars:
-            context_data.update(extra_vars)
-        context_data.setdefault("ansible_host", self.host)
-        context_data.setdefault("ansible_hostname", self.host)
-        if self.role:
-            context_data["role_path"] = str(Path(self.playbook_dir) / "roles" / self.role)
+            raw = {**ctx._raw, **extra_vars}
+            return ResolvingContext(
+                raw_vars=raw,
+                jinja_env=self.jinja_env,
+                runtime_var_registry=self._runtime_var_registry,
+                safe_lookup_names=self.safe_lookup_names,
+            )
+        return ctx
 
-        # If a var has a dep chain that's more than 30 deep
-        # it doesn't deserve to work
-        for _ in range(30):
-            changed = False
-            for key, deps in self._template_deps.items():
-                if any(isinstance(dv := context_data.get(dep), str) and "{{" in dv for dep in deps):
-                    continue
-
-                value = context_data.get(key)
-
-                if isinstance(value, str) and "{{" in value:
-                    cached = self._var_cache.get(key)
-                    if cached is not None:
-                        cached_val, cached_gen = cached
-                        if all(self._var_mutated_at.get(dep, 0) <= cached_gen for dep in deps):
-                            if cached_val != value:
-                                changed = True
-                                context_data[key] = cached_val
-                            continue
-
-                    new_val = self._eval_simple_template(value, context_data)
-                    old_cached_val = cached[0] if cached is not None else None
-                    self._var_cache[key] = (new_val, self._mutation_gen)
-
-                    if old_cached_val is None or new_val != old_cached_val:
-                        self._mutation_gen += 1
-                        self._var_mutated_at[key] = self._mutation_gen
-                        self._var_cache[key] = (new_val, self._mutation_gen)
-
-                    if new_val != value:
-                        changed = True
-                        context_data[key] = new_val
-
-                elif isinstance(value, (dict, list)):
-                    cache_key = f"struct:{key}"
-                    cached = self._var_cache.get(cache_key)
-                    if cached is not None:
-                        cached_val, cached_gen = cached
-                        if all(self._var_mutated_at.get(dep, 0) <= cached_gen for dep in deps):
-                            if cached_val is not value:
-                                context_data[key] = cached_val
-                            continue
-
-                    new_nested = self._render_nested_templates(value, context_data)
-                    self._var_cache[cache_key] = (new_nested, self._mutation_gen)
-                    if new_nested is not value:
-                        changed = True
-                        context_data[key] = new_nested
-
-            if not changed:
-                break
-
-        if extra_vars is None:
-            self._context_cache = (context_data, self._scope_gen)
-
-        return context_data
-
-    def _eval_simple_template(self, value: str, context: dict) -> Any:
-        analyzed = AnalyzedValue.from_string(value)
-        if not analyzed.analysis.has_templates:
-            return value
-        if analyzed.analysis.uses_runtime_vars(frozenset(self.runtime_vars)):
-            return value
-        if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
-            return value
-        optional = _find_optional_vars(analyzed.analysis.ast)
-        required = analyzed.analysis.all_vars - optional
-        if required - frozenset(context) - frozenset(self._runtime_var_registry):
-            return value
-        if analyzed.compiled_expression is not None:
-            return _eval_compiled_expression(self.jinja_env, analyzed.compiled_expression, context)
-        return _render_compiled_template(self.jinja_env, analyzed.compiled_template, context)
-
-    def _render_template_str(self, template: str, context: dict) -> str:
+    def _render_template_str(self, template: str, context: Mapping[str, Any]) -> str:
         return _render_template(self.jinja_env, template, context)
-
-    def _render_nested_templates(self, value: Any, context: dict) -> Any:
-        if isinstance(value, str):
-            analyzed = AnalyzedValue.from_string(value)
-            if not analyzed.analysis.has_templates:
-                return value
-
-            runtime_var_names = frozenset(self._runtime_var_registry)
-            if analyzed.analysis.uses_runtime_vars(runtime_var_names):
-                return value
-            if analyzed.analysis.uses_runtime_lookups(self.safe_lookup_names):
-                return value
-
-            return _render_compiled_template(self.jinja_env, analyzed.compiled_template, context)
-
-        elif isinstance(value, dict):
-            dict_changed = False
-            dict_result: dict[str, Any] = {}
-            for k, v in value.items():
-                new_v = self._render_nested_templates(v, context)
-                if new_v is not v:
-                    dict_changed = True
-                dict_result[k] = new_v
-            return dict_result if dict_changed else value
-
-        elif isinstance(value, list):
-            list_changed = False
-            list_result: list[Any] = []
-            for item in value:
-                new_item = self._render_nested_templates(item, context)
-                if new_item is not item:
-                    list_changed = True
-                list_result.append(new_item)
-            return list_result if list_changed else value
-
-        else:
-            return value
 
     def _make_lookup_function(self):
         def lookup(plugin: str, *args, **kwargs):

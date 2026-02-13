@@ -1,6 +1,7 @@
 import copy
 import functools
 import traceback
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Generic, TypeAlias, TypeVar
 
@@ -56,27 +57,27 @@ def _parse_template(template: str):
     return JINJA_ENV.parse(template)
 
 
-def _eval_compiled_expression(env: Environment, code: Any, context: dict) -> Any:
+def _eval_compiled_expression(env: Environment, code: Any, context: Mapping[str, Any]) -> Any:
     template = env.template_class.from_code(env, code, env.globals, None)
     ctx = template.new_context(context, shared=True)
     consume(template.root_render_func(ctx))
     return ctx.vars["result"]
 
 
-def _render_template(env: Environment, template_str: str, context: dict) -> str:
+def _render_template(env: Environment, template_str: str, context: Mapping[str, Any]) -> str:
     analysis = analyze_template(template_str)
     if not analysis.has_templates:
         return template_str
     return _render_compiled_template(env, _get_compiled_template(template_str), context)
 
 
-def _render_compiled_template(env: Environment, code: Any, context: dict) -> str:
+def _render_compiled_template(env: Environment, code: Any, context: Mapping[str, Any]) -> str:
     template = env.template_class.from_code(env, code, env.globals, None)
     ctx = template.new_context(context, shared=True)
     return env.concat(template.root_render_func(ctx))
 
 
-def _eval_node(expr_node: nodes.Expr, env: Environment, context: dict) -> Any:
+def _eval_node(expr_node: nodes.Expr, env: Environment, context: Mapping[str, Any]) -> Any:
     code = _compile_expr_node(expr_node)
     return _eval_compiled_expression(env, code, context)
 
@@ -264,7 +265,7 @@ def _find_optional_vars(ast) -> frozenset[str]:
     return frozenset(optional)
 
 
-def _find_all_optional_vars(ast, context: dict, evaluate_branches: bool) -> frozenset[str]:
+def _find_all_optional_vars(ast, context: Mapping[str, Any], evaluate_branches: bool) -> frozenset[str]:
     result = _find_optional_vars(ast)
     if evaluate_branches and context and _has_conditionals(ast):
         result = result | _find_optional_vars_if(ast, context)
@@ -272,7 +273,7 @@ def _find_all_optional_vars(ast, context: dict, evaluate_branches: bool) -> froz
 
 
 def _find_undefined_vars(
-    ast, all_vars: frozenset[str], context: dict, known_vars: frozenset[str], evaluate_branches: bool
+    ast, all_vars: frozenset[str], context: Mapping[str, Any], known_vars: frozenset[str], evaluate_branches: bool
 ) -> tuple[frozenset[str], frozenset[str]]:
     fast_optional = _find_optional_vars(ast)
     undefined = all_vars - fast_optional - frozenset(context) - known_vars
@@ -283,60 +284,6 @@ def _find_undefined_vars(
         return all_optional, undefined
 
     return fast_optional, undefined
-
-
-@dataclass(frozen=True, slots=True)
-class TransitiveUndefined:
-    direct_var: str
-    chain: tuple[str, ...]
-    undefined: frozenset[str]
-
-
-def _find_transitive_undefined(
-    required_vars: frozenset[str],
-    context: dict,
-    known_vars: frozenset[str],
-    seen: frozenset[str] = frozenset(),
-) -> list[TransitiveUndefined]:
-    results: list[TransitiveUndefined] = []
-    for var in required_vars:
-        if var in seen:
-            continue
-        chain, undefined = _walk_chain(var, context, known_vars, seen | required_vars)
-        if undefined:
-            results.append(TransitiveUndefined(direct_var=var, chain=tuple(chain), undefined=undefined))
-    return results
-
-
-def _walk_chain(
-    var: str,
-    context: dict,
-    known_vars: frozenset[str],
-    seen: frozenset[str],
-) -> tuple[list[str], frozenset[str]]:
-    chain: list[str] = []
-    all_undefined: set[str] = set()
-    current = var
-    while True:
-        val = context.get(current)
-        if not isinstance(val, str) or "{{" not in val:
-            break
-        chain.append(f"'{current}' expands to `{val}`")
-        inner = analyze_template(val)
-        inner_optional = _find_optional_vars(inner.ast)
-        inner_required = inner.all_vars - inner_optional
-        inner_undefined = inner_required - frozenset(context) - known_vars
-        all_undefined.update(inner_undefined)
-        remaining = inner_required - inner_undefined - seen
-        if len(remaining) == 1:
-            current = next(iter(remaining))
-            continue
-        for dep in remaining:
-            sub_chain, sub_undef = _walk_chain(dep, context, known_vars, seen | {current})
-            chain.extend(sub_chain)
-            all_undefined.update(sub_undef)
-        break
-    return chain, frozenset(all_undefined)
 
 
 @functools.cache
@@ -428,7 +375,7 @@ class InvalidFieldDiagnostic(RawDiagnostic):
 
 def _validate_template_vars(
     analysis: TemplateAnalysis,
-    context: dict,
+    context: Mapping[str, Any],
     known_vars: frozenset[str],
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
@@ -443,15 +390,21 @@ def _validate_template_vars(
         msg = f"{undefined_msg}: {sorted(undefined_vars)}"
         return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
 
-    transitive = _find_transitive_undefined(analysis.all_vars - optional_vars, context, known_vars)
-    if transitive:
-        all_direct = frozenset(t.direct_var for t in transitive)
-        all_undefined = frozenset().union(*(t.undefined for t in transitive))
+    from unsible.resolving_context import Unresolved
+
+    required_vars = analysis.all_vars - optional_vars
+    unresolved: list[Unresolved] = []
+    for var in required_vars:
+        if var in context:
+            resolved = context[var]
+            if isinstance(resolved, Unresolved):
+                unresolved.append(resolved)
+    if unresolved:
+        all_direct = frozenset(u.var for u in unresolved)
+        all_undefined = frozenset().union(*(u.all_undefined() for u in unresolved))
         notes: list[str] = []
-        for t in transitive:
-            notes.extend(t.chain)
-            for u in sorted(t.undefined):
-                notes.append(f"'{u}' is undefined")
+        for u in unresolved:
+            notes.extend(u.notes())
         var_list = ", ".join(f"'{v}'" for v in sorted(all_direct))
         undef_list = ", ".join(f"'{v}'" for v in sorted(all_undefined))
         msg = f"Could not resolve {var_list}: {undef_list} undefined"
@@ -463,7 +416,7 @@ def _validate_template_vars(
 def _validate_accesses(
     analysis: TemplateAnalysis,
     optional_vars: frozenset[str],
-    context: dict,
+    context: Mapping[str, Any],
     runtime_var_registry: dict[str, RegisteredVar],
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
     warnings: list[RawDiagnostic] = []
@@ -514,7 +467,7 @@ class AnalyzedValue:
     def validate_only(
         self,
         available_vars: frozenset[str],
-        context: dict[str, Any],
+        context: Mapping[str, Any],
         evaluate_branches: bool,
     ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
         if not self.analysis.has_templates:
@@ -525,7 +478,7 @@ class AnalyzedValue:
     def evaluate(
         self,
         jinja_env: Environment,
-        jinja_context: dict[str, Any],
+        jinja_context: Mapping[str, Any],
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
@@ -592,7 +545,7 @@ class AnalyzedCondition:
     def evaluate(
         self,
         jinja_env: Environment,
-        jinja_context: dict[str, Any],
+        jinja_context: Mapping[str, Any],
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
@@ -720,7 +673,7 @@ def _evaluate_leaves(
     raw: MarkedDict | list,
     leaves: dict[tuple[str | int, ...], AnalyzedLeaf],
     jinja_env: Environment,
-    jinja_context: dict[str, Any],
+    jinja_context: Mapping[str, Any],
     runtime_var_names: frozenset[str],
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
@@ -794,7 +747,7 @@ class AnalyzedStructure(Generic[RawT]):
     def evaluate(
         self,
         jinja_env: Environment,
-        jinja_context: dict[str, Any],
+        jinja_context: Mapping[str, Any],
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
@@ -850,7 +803,7 @@ def _access_keys(ast) -> set[tuple[str, tuple[str, ...]]]:
     return {a.key for a in _extract_accesses_from_ast(ast, frozenset())}
 
 
-def _find_unreachable_accesses(ast, context: dict) -> frozenset[tuple[str, tuple[str, ...]]]:
+def _find_unreachable_accesses(ast, context: Mapping[str, Any]) -> frozenset[tuple[str, tuple[str, ...]]]:
     if not _has_short_circuit_nodes(ast):
         return frozenset()
     out: set[tuple[str, tuple[str, ...]]] = set()
@@ -858,7 +811,7 @@ def _find_unreachable_accesses(ast, context: dict) -> frozenset[tuple[str, tuple
     return frozenset(out)
 
 
-def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...]]]) -> None:
+def _collect_unreachable(node, context: Mapping[str, Any], out: set[tuple[str, tuple[str, ...]]]) -> None:
     if isinstance(node, nodes.And):
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out)
@@ -906,7 +859,9 @@ def _collect_unreachable(node, context: dict, out: set[tuple[str, tuple[str, ...
                 _collect_unreachable(child, context, out)
 
 
-def _mark_or_recurse(body: list, context: dict, unreachable: bool, out: set[tuple[str, tuple[str, ...]]]) -> None:
+def _mark_or_recurse(
+    body: list, context: Mapping[str, Any], unreachable: bool, out: set[tuple[str, tuple[str, ...]]]
+) -> None:
     for body_node in body:
         if unreachable:
             if _has_access_nodes(body_node):
@@ -915,7 +870,7 @@ def _mark_or_recurse(body: list, context: dict, unreachable: bool, out: set[tupl
             _collect_unreachable(body_node, context, out)
 
 
-def _collect_unreachable_if(node: nodes.If, context: dict, out: set[tuple[str, tuple[str, ...]]]) -> None:
+def _collect_unreachable_if(node: nodes.If, context: Mapping[str, Any], out: set[tuple[str, tuple[str, ...]]]) -> None:
     condition_result = _try_evaluate_condition_static(node.test, context)
     if _has_short_circuit_nodes(node.test):
         _collect_unreachable(node.test, context, out)
@@ -941,7 +896,7 @@ _LIST_METHODS = frozenset(
 
 
 def _validate_static_field_access(
-    positions: tuple[SourcePosition, ...], context: dict[str, Any]
+    positions: tuple[SourcePosition, ...], context: Mapping[str, Any]
 ) -> InvalidFieldDiagnostic | None:
     if len(positions) < 2:
         return None
@@ -1015,14 +970,16 @@ def _validate_field_access(
 
 
 def _template_evaluation_error(
-    value: str, all_vars: frozenset[str], context: dict, jinja_env: Environment, e: Exception
+    value: str, all_vars: frozenset[str], context: Mapping[str, Any], jinja_env: Environment, e: Exception
 ) -> RawDiagnostic:
     template_vars = all_vars
     static_vars_msg = ""
     for var in template_vars:
-        if var in context:
+        try:
             val = context[var]
             static_vars_msg += f"Key: {var}, Type: {type(val)}, Value {val}\n"
+        except (KeyError, Exception):
+            pass
 
     failing_filter = _extract_failing_filter(jinja_env, e)
     filter_info = f"\nFailing filter: {failing_filter}" if failing_filter else ""
@@ -1048,7 +1005,7 @@ def _extract_failing_filter(jinja_env: Environment, e: Exception) -> str | None:
     return None
 
 
-def _find_optional_vars_if(ast, context: dict) -> set[str]:
+def _find_optional_vars_if(ast, context: Mapping[str, Any]) -> set[str]:
     ret = set()
     for condexpr_node in ast.find_all(nodes.CondExpr):
         vars_in_condexpr = _extract_vars_from_condexpr(condexpr_node, context)
@@ -1059,7 +1016,7 @@ def _find_optional_vars_if(ast, context: dict) -> set[str]:
     return ret
 
 
-def _extract_vars_from_if_body(if_node: nodes.If, context: dict) -> set[str]:
+def _extract_vars_from_if_body(if_node: nodes.If, context: Mapping[str, Any]) -> set[str]:
     optional_vars = set()
 
     condition_result = _try_evaluate_condition_static(if_node.test, context)
@@ -1094,7 +1051,7 @@ def _extract_vars_from_if_body(if_node: nodes.If, context: dict) -> set[str]:
     return optional_vars
 
 
-def _extract_vars_from_condexpr(condexpr_node: nodes.CondExpr, context: dict) -> set[str]:
+def _extract_vars_from_condexpr(condexpr_node: nodes.CondExpr, context: Mapping[str, Any]) -> set[str]:
     condition_result = _try_evaluate_condition_static(condexpr_node.test, context)
 
     if condition_result is None:
@@ -1143,13 +1100,13 @@ def _extract_vars_from_condexpr(condexpr_node: nodes.CondExpr, context: dict) ->
     return not_taken_branch_vars - taken_branch_vars
 
 
-def _try_evaluate_condition_static(test_node, context: dict) -> bool | None:
+def _try_evaluate_condition_static(test_node, context: Mapping[str, Any]) -> bool | None:
     return _try_evaluate_condition_node(test_node, context, JINJA_ENV)
 
 
 def _partial_eval_node(
     node,
-    context: dict,
+    context: Mapping[str, Any],
     runtime_var_names: frozenset[str],
     jinja_env: Environment,
     safe_lookup_names: frozenset[str] = frozenset(),
@@ -1212,7 +1169,7 @@ def _extract_vars_from_node(node) -> set[str]:
     return var_names
 
 
-def _try_evaluate_condition_node(test_node, context: dict, jinja_env: Environment) -> bool | None:
+def _try_evaluate_condition_node(test_node, context: Mapping[str, Any], jinja_env: Environment) -> bool | None:
     node_vars = _extract_vars_from_node(test_node)
     optional_vars = set()
 
@@ -1268,7 +1225,7 @@ class PartialEvaluator:
     def evaluate_template(
         self,
         value: TemplateInput | AnalyzedModuleArgs,
-        jinja_context: dict,
+        jinja_context: Mapping[str, Any],
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
@@ -1301,7 +1258,7 @@ class PartialEvaluator:
     def evaluate_condition(
         self,
         when_clause: "AnalyzedCondition | bool | list[AnalyzedCondition]",
-        jinja_context: dict,
+        jinja_context: Mapping[str, Any],
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,

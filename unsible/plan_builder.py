@@ -37,7 +37,7 @@ from unsible.partial_evaluation import (
     UndefinedVarDiagnostic,
     is_static_value,
 )
-from unsible.plan_context import PlanContext, ScannedVarDeps
+from unsible.plan_context import PlanContext
 from unsible.resolver import load_and_resolve_include, resolve_tasks_path
 from unsible.rule import Rule
 from unsible.task_def import (
@@ -127,7 +127,6 @@ class PlanBuilder:
         safe_lookup_plugins: frozenset[str],
         lints: list[LintFn],
         inventory_dir: str,
-        shared_var_deps: ScannedVarDeps,
         jinja_env: Environment,
         evaluate_branches: bool = True,
         play_handlers: list[HandlerTaskDef] | None = None,
@@ -153,7 +152,6 @@ class PlanBuilder:
             extra_vars=extra_vars,
             safe_lookup_plugins=safe_lookup_plugins,
             inventory_dir=inventory_dir,
-            shared_var_deps=shared_var_deps,
             jinja_env=jinja_env,
         )
         self.evaluator = PartialEvaluator(self.ctx.jinja_env, evaluate_branches, self.ctx.safe_lookup_names)

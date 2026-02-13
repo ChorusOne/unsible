@@ -172,20 +172,17 @@ def test_scope_push_invalidates_cache():
     assert ctx3["a"] == "outer"
 
 
-def test_unrelated_mutation_doesnt_invalidate():
+def test_unrelated_mutation_doesnt_affect_resolution():
     ctx = _make_ctx(group_vars={"a": "{{ b }}", "b": "hello", "c": "world"})
 
-    ctx.build_context()
-    gen_after_first = ctx._mutation_gen
-    cached_a = ctx._var_cache.get("a")
-    assert cached_a is not None
+    ctx1 = ctx.build_context()
+    assert ctx1["a"] == "hello"
 
     ctx.register_static_var_global("c", "changed")
-    ctx.build_context()
 
-    cached_a_after = ctx._var_cache.get("a")
-    assert cached_a_after is not None
-    assert cached_a_after[0] == "hello"
+    ctx2 = ctx.build_context()
+    assert ctx2["a"] == "hello"
+    assert ctx2["c"] == "changed"
 
 
 def test_late_binding_with_include_vars(tmp_path, builder):

@@ -161,7 +161,6 @@ def validate_play(
             evaluate_branches=evaluate_branches,
             play_handlers=play.play_handlers,
             inventory_dir=play.inventory_dir,
-            shared_var_deps=cache.get_merged_deps(host, play.host_vars),
             jinja_env=cache.get_jinja_env(play.playbook_dir),
         )
         try:
