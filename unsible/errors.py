@@ -102,6 +102,7 @@ class Label:
     end_col: int  # 0-indexed end column (exclusive)
     text: str = ""
     primary: bool = True
+    keep_lines: int = 0
 
 
 @dataclass(frozen=True, slots=True)

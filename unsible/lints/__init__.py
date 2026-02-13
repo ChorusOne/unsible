@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Callable
 
 from unsible.errors import Diagnostic
 from unsible.lints import (
+    complex_expression,
     jinja_set,
     key_order,
     no_jinja_when,
@@ -25,6 +26,7 @@ LINT_REGISTRY: dict[str, LintFn] = {
     key_order.RULE.id: key_order.check,
     jinja_set.RULE.id: jinja_set.check,
     no_vars_access.RULE.id: no_vars_access.check,
+    complex_expression.RULE.id: complex_expression.check,
 }
 
 ALL_LINTS: list[LintFn] = list(LINT_REGISTRY.values())

@@ -25,7 +25,6 @@ def test_set_fact_chain_in_block():
 
 
 def test_set_fact_chain_in_block_via_include_tasks(tmp_path):
-    inventory = ["host1"]
     host_vars = {}
     group_vars = {}
 
@@ -59,7 +58,6 @@ def test_set_fact_chain_in_block_via_include_tasks(tmp_path):
 
 
 def test_stat_nested_field_access():
-    inventory = ["host1"]
     host_vars = {}
     group_vars = {}
 

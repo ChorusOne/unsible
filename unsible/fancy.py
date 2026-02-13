@@ -113,6 +113,8 @@ def _render_labeled(
     interesting = set()
     for lbl in labels:
         interesting.add(lbl.line)
+        for ln in range(lbl.line + 1, lbl.line + 1 + lbl.keep_lines):
+            interesting.add(ln)
     for ins in insertions:
         interesting.add(ins.after_line)
 

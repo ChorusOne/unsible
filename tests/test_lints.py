@@ -2,6 +2,13 @@ from pathlib import Path
 
 from tests.helpers import _mark_recursive
 from unsible.lints import ALL_LINTS, lint_task
+from unsible.lints.complex_expression import RULE as COMPLEX_EXPRESSION_RULE
+from unsible.lints.complex_expression import check as check_complex_expression
+from unsible.lints.complex_expression import (
+    expression_depth,
+    expression_score,
+    node_count,
+)
 from unsible.lints.key_order import check as check_key_order
 from unsible.lints.no_jinja_when import check as check_no_jinja_when
 from unsible.lints.no_vars_access import RULE as NO_VARS_ACCESS_RULE
@@ -353,3 +360,142 @@ def test_no_vars_access_via_resolver(tmp_path):
     _, diagnostics = _parse_and_resolve(task_file, lints=[check_no_vars_access])
     matching = [d for d in diagnostics if d.rule == NO_VARS_ACCESS_RULE]
     assert len(matching) == 1
+
+
+# --- complex-expression lint ---
+
+from unsible.partial_evaluation import JINJA_ENV
+
+
+def _parse_expr(expr: str):
+    return JINJA_ENV.parse("{{ " + expr + " }}")
+
+
+def test_complex_expression_score_simple():
+    ast = _parse_expr("foo.bar == 'baz'")
+    assert expression_score(ast) == 1
+
+
+def test_complex_expression_score_boolean_logic():
+    ast = _parse_expr("a is defined and b is defined and (a | int > 0 or b | int > 0)")
+    assert expression_score(ast) >= 7
+
+
+def test_complex_expression_depth_flat():
+    ast = _parse_expr("a | default('x')")
+    assert expression_depth(ast) < 5
+
+
+def test_complex_expression_depth_getattr_chain_collapsed():
+    ast = _parse_expr("ton.base_config.validator_config.nominator_pools")
+    assert expression_depth(ast) <= 2
+
+
+def test_complex_expression_depth_filter_chain():
+    ast = _parse_expr("items | selectattr('enabled', 'equalto', true) | list | length > 0")
+    depth = expression_depth(ast)
+    assert depth == 4
+
+
+def test_complex_expression_depth_deeply_nested():
+    ast = _parse_expr("(a is defined and (a | selectattr('x', 'equalto', true) | list | length > 0)) or (b is defined)")
+    assert expression_depth(ast) >= 6
+
+
+def test_complex_expression_node_count_simple():
+    ast = _parse_expr("foo")
+    assert node_count(ast) < 20
+
+
+def test_complex_expression_node_count_big_dict():
+    ast = _parse_expr(
+        "lookup('vault', path + '/secret', "
+        "data={'key1': a + b + c, 'key2': d + e + f, 'key3': g + h + i}, "
+        "token='' + tok)"
+    )
+    assert node_count(ast) >= 20
+
+
+def test_complex_expression_no_warn_simple(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ foo.bar }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_complex_expression(resolved[0])
+    assert warnings == []
+
+
+def test_complex_expression_warns_high_score(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    expr = "a is defined and b is defined and c is defined and (a | int > 0 or b | int > 0)"
+    task_file.write_text(f"- debug:\n    msg: '{{{{ {expr} }}}}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_complex_expression(resolved[0])
+    assert len(warnings) == 1
+    assert warnings[0].rule == COMPLEX_EXPRESSION_RULE
+    assert "score" in warnings[0].message
+
+
+def test_complex_expression_label_points_to_key(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    expr = "a is defined and b is defined and c is defined and (a | int > 0 or b | int > 0)"
+    task_file.write_text(f"- debug:\n    msg: '{{{{ {expr} }}}}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_complex_expression(resolved[0])
+    assert len(warnings) == 1
+    assert len(warnings[0].labels) == 1
+    label = warnings[0].labels[0]
+    source_lines = task_file.read_text().splitlines()
+    highlighted = source_lines[label.line][label.col : label.end_col]
+    assert highlighted == "msg"
+
+
+def test_complex_expression_when_label_points_to_when_key(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    when = (
+        "(a.b.c.d is defined and (a.b.c.d | selectattr('e', 'equalto', true) "
+        "| list | length > 0)) or (a.b.c.e is defined)"
+    )
+    task_file.write_text(f"- debug:\n    msg: hi\n  when: >\n    {when}\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_complex_expression(resolved[0])
+    assert len(warnings) == 1
+    assert len(warnings[0].labels) >= 1
+    label = warnings[0].labels[0]
+    source_lines = task_file.read_text().splitlines()
+    highlighted = source_lines[label.line][label.col : label.end_col]
+    assert highlighted == "when"
+    assert label.keep_lines > 0
+
+
+def test_complex_expression_warns_high_node_count(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    yaml = (
+        "- set_fact:\n"
+        "    result: >-\n"
+        "      {{ lookup('vault', path + '/secret',\n"
+        "      data={'k1': a + b + c, 'k2': d + e + f, 'k3': g + h + i},\n"
+        "      token='' + tok) }}\n"
+    )
+    task_file.write_text(yaml)
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_complex_expression(resolved[0])
+    assert len(warnings) == 1
+    assert "node count" in warnings[0].message
+    assert len(warnings[0].labels) >= 1
+    label = warnings[0].labels[0]
+    source_lines = task_file.read_text().splitlines()
+    highlighted = source_lines[label.line][label.col : label.end_col]
+    assert highlighted == "result"
+    assert label.keep_lines > 0
+
+
+def test_complex_expression_warns_when_clause(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    when = (
+        "(a.b.c.d is defined and (a.b.c.d | selectattr('e', 'equalto', true) "
+        "| list | length > 0)) or (a.b.c.e is defined)"
+    )
+    task_file.write_text(f"- debug:\n    msg: hi\n  when: >\n    {when}\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_complex_expression(resolved[0])
+    assert len(warnings) == 1
