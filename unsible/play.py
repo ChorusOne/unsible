@@ -151,7 +151,18 @@ class Play:
 
         play_tasks = []
 
+        role_marks: dict[str, tuple] = {}
+        if "roles" in play_dict:
+            for entry in play_dict["roles"]:
+                if isinstance(entry, MarkedStr):
+                    role_marks[str(entry)] = (entry.mark, entry.end_mark)
+                elif isinstance(entry, MarkedDict):
+                    name = entry.get("name") or entry.get("role")
+                    if name and entry.mark:
+                        role_marks[str(name)] = (entry.mark, entry.end_mark)
+
         for role_name, when_cond, metadata in resolved_roles:
+            mark, end_mark = role_marks.get(role_name, (None, None))
             include_role_task: MarkedDict = MarkedDict(
                 {
                     MarkedStr("include_role", None, None): MarkedDict(
@@ -160,8 +171,8 @@ class Play:
                     MarkedStr("_role", None, None): role_name,
                     MarkedStr("_source_file", None, None): playbook_filename,
                 },
-                None,
-                None,
+                mark,
+                end_mark,
                 (),
             )
             if when_cond:
