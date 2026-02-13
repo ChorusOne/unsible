@@ -7,6 +7,7 @@ from jinja2 import Environment
 from unsible.partial_evaluation import (
     AnalyzedValue,
     RegisteredVar,
+    RuntimeTemplate,
     _eval_compiled_expression,
     _find_optional_vars,
     _render_compiled_template,
@@ -72,6 +73,9 @@ class ResolvingContext(Mapping[str, Any]):
         self._cache.clear()
 
     def _resolve(self, key: str, value: Any) -> Any:
+        if isinstance(value, RuntimeTemplate):
+            return value
+
         if isinstance(value, (dict, list)):
             return self._resolve_nested(value)
 
@@ -105,6 +109,8 @@ class ResolvingContext(Mapping[str, Any]):
                 dep = self[var]
                 if isinstance(dep, Unresolved):
                     unresolved_deps.append(dep)
+                elif isinstance(dep, RuntimeTemplate):
+                    return RuntimeTemplate(raw=value)
             if unresolved_deps:
                 return Unresolved(var=key, template=value, deps=tuple(unresolved_deps))
 

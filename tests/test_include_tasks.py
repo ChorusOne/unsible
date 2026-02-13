@@ -127,7 +127,7 @@ def test_include_tasks_with_runtime_when(builder, temp_playbook_dir):
 
     assert len(plan.tasks) == 2
     assert plan.tasks[1].module == "include_tasks"
-    assert plan.tasks[1].when == "result.rc == 0"
+    assert plan.tasks[1].when.raw == "result.rc == 0"
 
 
 def test_nested_include_tasks(builder, temp_playbook_dir):

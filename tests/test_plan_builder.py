@@ -49,7 +49,7 @@ def test_when_clause_with_runtime_var(builder):
 
     plan = build_from_dicts(builder, tasks).value
 
-    assert plan.tasks[1].when == "result.rc == 0"
+    assert plan.tasks[1].when.raw == "result.rc == 0"
 
 
 def test_statically_skipped_task_registers_variable():
@@ -115,7 +115,7 @@ def test_when_clause_list_with_runtime_var(builder):
     plan = build_from_dicts(builder, tasks).value
 
     # Original list preserved when any clause has runtime dependencies
-    assert plan.tasks[1].when == ["result.rc == 0", "true"]
+    assert plan.tasks[1].when.raw == ["result.rc == 0", "true"]
 
 
 def test_when_clause_list_mixed_static_runtime(builder):
@@ -127,7 +127,7 @@ def test_when_clause_list_mixed_static_runtime(builder):
     plan = build_from_dicts(builder, tasks).value
 
     # Original list preserved when any clause has runtime dependencies
-    assert plan.tasks[1].when == ['env == "production"', "cmd_result.rc == 0"]
+    assert plan.tasks[1].when.raw == ['env == "production"', "cmd_result.rc == 0"]
 
 
 def test_when_false_skips_undefined_variable_validation():
@@ -885,8 +885,7 @@ def test_task_level_vars_with_runtime_var_reference():
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok)
     assert len(result.value.tasks) == 2
-    # The template should be preserved since it references a runtime var
-    assert "{{ cmd_result.rc }}" in result.value.tasks[1].args.msg
+    assert result.value.tasks[1].args.msg == "{{ result_msg }}"
 
 
 def test_task_level_vars_with_set_fact_vars():
@@ -1384,7 +1383,7 @@ def test_partial_eval_not_operator():
     assert isinstance(result, Ok)
     plan = result.value
     assert len(plan.tasks) == 2
-    assert plan.tasks[1].when == "not False and runtime_result.rc == 0"
+    assert plan.tasks[1].when.raw == "not False and runtime_result.rc == 0"
 
 
 def test_partial_eval_not_true_short_circuits():

@@ -71,4 +71,4 @@ def test_stat_nested_field_access():
 
     assert len(plan.tasks) == 2
     assert plan.tasks[0].register == "stat_result"
-    assert plan.tasks[1].when == "stat_result.stat.exists"
+    assert plan.tasks[1].when.raw == "stat_result.stat.exists"

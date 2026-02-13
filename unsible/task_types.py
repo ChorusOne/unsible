@@ -6,7 +6,7 @@ from unsible.modules import (
     DebugArgs,
     get_module_info,
 )
-from unsible.partial_evaluation import JINJA_ENV
+from unsible.partial_evaluation import JINJA_ENV, RuntimeTemplate
 from unsible.task_def import extract_module
 
 
@@ -14,7 +14,7 @@ from unsible.task_def import extract_module
 class BlockTask:
     module: str
     args: "TaskArgs"
-    when: bool | str | list[Any] = True
+    when: bool | RuntimeTemplate | list[Any] = True
     register: str | None = None
     loop: list[Any] | str | None = None
     loop_var: str = "item"
@@ -45,7 +45,7 @@ class IncludeRoleArgs:
 class ResolvedTask:
     module: str
     args: Any
-    when: bool | str | list[Any]
+    when: bool | RuntimeTemplate | list[Any]
     register: str | None
     loop: list[Any] | str | None = None
     loop_var: str = "item"

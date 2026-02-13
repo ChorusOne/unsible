@@ -29,7 +29,7 @@ from unsible.partial_evaluation import (
     InvalidFieldDiagnostic,
     PartialEvaluator,
     RawDiagnostic,
-    RuntimeDependent,
+    RuntimeTemplate,
     Static,
     StaticLoop,
     TemplateInput,
@@ -188,8 +188,8 @@ class PlanBuilder:
             match eval_result.value:
                 case Static(value=val):
                     resolved.append(str(val))
-                case RuntimeDependent():
-                    resolved.append(analyzed.raw)
+                case RuntimeTemplate() as rt:
+                    resolved.append(rt.raw)
         return Ok(resolved)
 
     def build(self, task_defs: list[TaskDef]) -> Result[ExecutionPlan]:
@@ -283,11 +283,8 @@ class PlanBuilder:
             match var_result.value:
                 case Static(value=val):
                     evaluated[var_name] = val
-                case RuntimeDependent():
-                    if isinstance(var_value, (AnalyzedValue, AnalyzedStructure)):
-                        evaluated[var_name] = var_value.raw
-                    else:
-                        evaluated[var_name] = var_value
+                case RuntimeTemplate() as rt:
+                    evaluated[var_name] = rt
         return Ok(evaluated)
 
     def _resolve_first_found(self, task_def: TaskDef) -> Result[str]:
@@ -299,13 +296,13 @@ class PlanBuilder:
                 return eval_result
 
             match eval_result.value:
-                case RuntimeDependent():
+                case RuntimeTemplate() as rt:
                     self.warn(
-                        f"with_first_found candidate is runtime-dependent: {candidate.raw}",
+                        f"with_first_found candidate is runtime-dependent: {rt.raw}",
                         builtin_rules.NOT_IMPLEMENTED,
                         task_def,
                     )
-                    tried.append(f"{candidate.raw} (runtime)")
+                    tried.append(f"{rt.raw} (runtime)")
                     continue
                 case Static(value=resolved_path):
                     pass
@@ -330,27 +327,18 @@ class PlanBuilder:
         if isinstance(cond_result, Err):
             return cond_result
 
-        resolved_when: bool | str | list[Any]
+        resolved_when: bool | RuntimeTemplate | list[Any]
         match cond_result.value:
             case Static(value=False):
                 return None
             case Static(value=True):
                 resolved_when = True
-            case RuntimeDependent():
-                resolved_when = self._raw_when(task_def.when)
+            case RuntimeTemplate() as rt:
+                resolved_when = rt
             case _default:
                 assert False
 
         return self._process_single(task_def, resolved_when)
-
-    def _raw_when(self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]") -> bool | str | list[str]:
-        if isinstance(analyzed_when, bool):
-            return analyzed_when
-        if isinstance(analyzed_when, AnalyzedCondition):
-            return analyzed_when.raw
-        if isinstance(analyzed_when, list):
-            return [c.raw if isinstance(c, AnalyzedCondition) else c for c in analyzed_when]
-        return analyzed_when
 
     def _get_when_vars(self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]") -> set[str]:
         if isinstance(analyzed_when, bool):
@@ -519,7 +507,7 @@ class PlanBuilder:
                 match item_result.value:
                     case Static(value=val):
                         evaluated_items.append(val)
-                    case RuntimeDependent():
+                    case RuntimeTemplate():
                         has_runtime = True
                         evaluated_items.append(raw[i])
             else:
@@ -557,7 +545,7 @@ class PlanBuilder:
     def _strip_loop_from_task_def(self, task_def: TaskDef) -> TaskDef:
         return replace(task_def, vars={}, loop=None, loop_var="item")
 
-    def _process_single(self, task_def: TaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+    def _process_single(self, task_def: TaskDef, when: bool | RuntimeTemplate | list) -> Result[list[ResolvedTask]]:
         if isinstance(task_def, IncludeTasksDef):
             return self._process_include(task_def, when)
         elif isinstance(task_def, DynamicIncludeTasksDef):
@@ -606,7 +594,9 @@ class PlanBuilder:
         )
         return Ok([block_task])
 
-    def _process_include(self, task_def: IncludeTasksDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+    def _process_include(
+        self, task_def: IncludeTasksDef, when: bool | RuntimeTemplate | list
+    ) -> Result[list[ResolvedTask]]:
         rel_included_path = task_def.children_source or task_def.source_file
 
         with self.ctx.scoped(source_file=rel_included_path):
@@ -635,14 +625,14 @@ class PlanBuilder:
             return Ok([include_task])
 
     def _process_dynamic_include(
-        self, task_def: DynamicIncludeTasksDef, when: bool | str | list
+        self, task_def: DynamicIncludeTasksDef, when: bool | RuntimeTemplate | list
     ) -> Result[list[ResolvedTask]]:
         eval_result = self._evaluate_template(AnalyzedValue.from_string(task_def.file), task_def)
         if isinstance(eval_result, Err):
             return eval_result
 
         match eval_result.value:
-            case RuntimeDependent():
+            case RuntimeTemplate():
                 return Err(
                     Diagnostic.from_task_def(
                         f"include_tasks with runtime-dependent file path not supported: {task_def.file}",
@@ -657,15 +647,6 @@ class PlanBuilder:
             return Err(
                 Diagnostic.from_task_def(
                     "include_tasks/import_tasks requires a file path", builtin_rules.INVALID_TASK, task_def
-                )
-            )
-
-        if "{{" in resolved_file_path:
-            return Err(
-                Diagnostic.from_task_def(
-                    f"include_tasks with runtime-dependent file path not supported: {task_def.file}",
-                    builtin_rules.INVALID_TASK,
-                    task_def,
                 )
             )
 
@@ -707,7 +688,9 @@ class PlanBuilder:
 
             return Ok([include_task])
 
-    def _process_include_role(self, task_def: IncludeRoleDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+    def _process_include_role(
+        self, task_def: IncludeRoleDef, when: bool | RuntimeTemplate | list
+    ) -> Result[list[ResolvedTask]]:
         for handler_def in task_def.handlers:
             self.handler_registry.register(handler_def)
 
@@ -724,7 +707,9 @@ class PlanBuilder:
 
         return Ok(processed_tasks)
 
-    def _process_include_vars(self, task_def: IncludeVarsDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+    def _process_include_vars(
+        self, task_def: IncludeVarsDef, when: bool | RuntimeTemplate | list
+    ) -> Result[list[ResolvedTask]]:
         file_path = task_def.file
 
         if file_path is None:
@@ -737,7 +722,7 @@ class PlanBuilder:
             return eval_result
 
         match eval_result.value:
-            case RuntimeDependent():
+            case RuntimeTemplate():
                 return Err(
                     Diagnostic.from_task_def(
                         f"include_vars with runtime-dependent file path not supported: {file_path}",
@@ -747,15 +732,6 @@ class PlanBuilder:
                 )
             case Static(value=resolved_file_path):
                 pass
-
-        if "{{" in resolved_file_path:
-            return Err(
-                Diagnostic.from_task_def(
-                    f"include_vars with runtime-dependent file path not supported: {file_path}",
-                    builtin_rules.INVALID_TASK,
-                    task_def,
-                )
-            )
 
         resolved_path = self.ctx.resolve_vars_path(resolved_file_path)
 
@@ -808,7 +784,9 @@ class PlanBuilder:
 
         return Ok([task])
 
-    def _process_template(self, task_def: TemplateTaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+    def _process_template(
+        self, task_def: TemplateTaskDef, when: bool | RuntimeTemplate | list
+    ) -> Result[list[ResolvedTask]]:
         eval_result = self._evaluate_template(task_def.module_args, task_def)
         if isinstance(eval_result, Err):
             return eval_result
@@ -816,7 +794,7 @@ class PlanBuilder:
         match eval_result.value:
             case Static(value=resolved_remaining):
                 pass
-            case RuntimeDependent():
+            case RuntimeTemplate():
                 resolved_remaining = task_def.module_args.raw
 
         if isinstance(task_def.source, StaticTemplateSource):
@@ -838,7 +816,7 @@ class PlanBuilder:
                 return src_result
 
             match src_result.value:
-                case RuntimeDependent():
+                case RuntimeTemplate():
                     return Err(
                         Diagnostic.from_task_def(
                             "Cant have dynamically templated src for template", builtin_rules.INVALID_TASK, task_def
@@ -846,13 +824,6 @@ class PlanBuilder:
                     )
                 case Static(value=concrete_src):
                     pass
-
-            if isinstance(concrete_src, str) and ("{{" in concrete_src or "{%" in concrete_src):
-                return Err(
-                    Diagnostic.from_task_def(
-                        "Cant have dynamically templated src for template", builtin_rules.INVALID_TASK, task_def
-                    )
-                )
 
             src = concrete_src
             resolved_path = self.ctx.resolve_template_path(src)
@@ -877,7 +848,7 @@ class PlanBuilder:
         return self._finalize_module_task("template", resolved_args, when, task_def)
 
     def _finalize_module_task(
-        self, module: str, resolved_args: Any, when: bool | str | list, task_def: TaskDef
+        self, module: str, resolved_args: Any, when: bool | RuntimeTemplate | list, task_def: TaskDef
     ) -> Result[list[ResolvedTask]]:
         notify_result = self._resolve_notify(task_def)
         if isinstance(notify_result, Err):
@@ -901,7 +872,7 @@ class PlanBuilder:
 
         return Ok([task])
 
-    def _create_task(self, task_def: ModuleTaskDef, when: bool | str | list) -> Result[list[ResolvedTask]]:
+    def _create_task(self, task_def: ModuleTaskDef, when: bool | RuntimeTemplate | list) -> Result[list[ResolvedTask]]:
         module = task_def.module
         args = task_def.module_args
 
@@ -912,7 +883,7 @@ class PlanBuilder:
         match eval_result.value:
             case Static(value=resolved_args):
                 pass
-            case RuntimeDependent():
+            case RuntimeTemplate():
                 resolved_args = args.raw
 
         if module == "fail" and when is True:
@@ -965,7 +936,7 @@ class PlanBuilder:
             match eval_result.value:
                 case Static(value=resolved_args):
                     pass
-                case RuntimeDependent():
+                case RuntimeTemplate():
                     resolved_args = handler_def.module_args.raw
 
             return Ok(
@@ -1171,7 +1142,7 @@ class PlanBuilder:
 def _create_typed_task(
     module: str,
     args: Any,
-    when: bool | str | list,
+    when: bool | RuntimeTemplate | list,
     register: str | None,
     name: str | None = None,
     role: str | None = None,

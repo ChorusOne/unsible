@@ -343,11 +343,11 @@ class Static(Generic[T]):
 
 
 @dataclass(frozen=True, slots=True)
-class RuntimeDependent:
-    pass
+class RuntimeTemplate:
+    raw: Any
 
 
-EvalResult = Static[Any] | RuntimeDependent
+EvalResult = Static[Any] | RuntimeTemplate
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,7 +432,9 @@ def _validate_accesses(
             field_warnings, error = _validate_field_access(reg_var, access.positions)
             warnings.extend(field_warnings)
         elif access.var_name in context:
-            error = _validate_static_field_access(access.positions, context)
+            val = context[access.var_name]
+            if not isinstance(val, RuntimeTemplate):
+                error = _validate_static_field_access(access.positions, context)
 
         if error:
             if unreachable is None:
@@ -497,10 +499,19 @@ class AnalyzedValue:
             return Static(None), warnings, val_error
 
         if self.analysis.uses_runtime_vars(runtime_var_names):
-            return RuntimeDependent(), warnings, None
+            return RuntimeTemplate(raw=self.raw), warnings, None
 
         if self.analysis.uses_runtime_lookups(safe_lookup_names):
-            return RuntimeDependent(), warnings, None
+            return RuntimeTemplate(raw=self.raw), warnings, None
+
+        for var in self.analysis.all_vars:
+            if var in jinja_context:
+                try:
+                    val = jinja_context[var]
+                except (KeyError, ValueError):
+                    continue
+                if isinstance(val, RuntimeTemplate):
+                    return RuntimeTemplate(raw=self.raw), warnings, None
 
         if self.compiled_expression is not None:
             try:
@@ -570,7 +581,19 @@ class AnalyzedCondition:
         has_runtime_vars = self.analysis.uses_runtime_vars(runtime_var_names)
         has_runtime_lookups = self.analysis.uses_runtime_lookups(safe_lookup_names)
 
+        has_transitive_runtime = False
         if not has_runtime_vars and not has_runtime_lookups:
+            for var in self.analysis.all_vars:
+                if var in jinja_context:
+                    try:
+                        val = jinja_context[var]
+                    except (KeyError, ValueError):
+                        continue
+                    if isinstance(val, RuntimeTemplate):
+                        has_transitive_runtime = True
+                        break
+
+        if not has_runtime_vars and not has_runtime_lookups and not has_transitive_runtime:
             compiled_expr = self.compiled_expression
             assert compiled_expr is not None, f"Failed to compile expression: {self.raw}"
             try:
@@ -588,7 +611,7 @@ class AnalyzedCondition:
             return Static(False), warnings, None
         elif partial_result is True:
             return Static(True), warnings, None
-        return RuntimeDependent(), warnings, None
+        return RuntimeTemplate(raw=self.raw), warnings, None
 
 
 def is_static_value(value: Any) -> bool:
@@ -695,8 +718,8 @@ def _evaluate_leaves(
         warnings.extend(leaf_warnings)
         if error:
             return Static(None), warnings, error
-        if isinstance(eval_result, RuntimeDependent):
-            return RuntimeDependent(), warnings, None
+        if isinstance(eval_result, RuntimeTemplate):
+            return RuntimeTemplate(raw=raw), warnings, None
 
         if isinstance(eval_result.value, UnsibleOmit):
             omit_paths.append(path)
@@ -1293,11 +1316,15 @@ class PartialEvaluator:
                 if isinstance(result, Static):
                     if result.value is False:
                         return Static(False), all_warnings, None
-                if isinstance(result, RuntimeDependent):
+                if isinstance(result, RuntimeTemplate):
                     has_runtime = True
 
             if has_runtime:
-                return RuntimeDependent(), all_warnings, None
+                return (
+                    RuntimeTemplate(raw=[c.raw if isinstance(c, AnalyzedCondition) else c for c in when_clause]),
+                    all_warnings,
+                    None,
+                )
             return Static(True), all_warnings, None
 
         return Static(None), [], RawDiagnostic(f"Can't handle when_clause {when_clause}", builtin_rules.INVALID_TASK)
