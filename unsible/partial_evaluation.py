@@ -1,4 +1,3 @@
-import copy
 import functools
 import traceback
 from collections.abc import Mapping
@@ -710,7 +709,7 @@ def _evaluate_leaves(
     safe_lookup_names: frozenset[str] = frozenset(),
 ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
     warnings: list[RawDiagnostic] = []
-    result = copy.deepcopy(raw)
+    resolved: dict[tuple[str | int, ...], Any] = {}
     omit_paths: list[tuple[str | int, ...]] = []
 
     for path, analyzed in leaves.items():
@@ -731,42 +730,45 @@ def _evaluate_leaves(
         if isinstance(eval_result.value, UnsibleOmit):
             omit_paths.append(path)
         else:
-            current: MarkedDict | list = result
-            for key in path[:-1]:
-                if isinstance(key, str):
-                    assert isinstance(current, dict)
-                    current = current[key]
-                else:
-                    assert isinstance(current, list)
-                    current = current[key]
+            resolved[path] = eval_result.value
 
-            final_key = path[-1]
-            if isinstance(final_key, str):
-                assert isinstance(current, dict)
-                current[final_key] = eval_result.value
-            else:
-                assert isinstance(current, list)
-                current[final_key] = eval_result.value
+    if not resolved and not omit_paths:
+        return Static(raw), warnings, None
+
+    result = _shallow_copy_structure(raw)
+
+    for path, value in resolved.items():
+        current = _ensure_mutable_path(result, path[:-1])
+        current[path[-1]] = value
 
     for path in omit_paths:
-        current_del: MarkedDict | list = result
-        for key in path[:-1]:
-            if isinstance(key, str):
-                assert isinstance(current_del, dict)
-                current_del = current_del[key]
-            else:
-                assert isinstance(current_del, list)
-                current_del = current_del[key]
-
-        final_key = path[-1]
-        if isinstance(final_key, str):
-            assert isinstance(current_del, dict)
-            del current_del[final_key]
-        else:
-            assert isinstance(current_del, list)
-            del current_del[final_key]
+        current = _ensure_mutable_path(result, path[:-1])
+        del current[path[-1]]
 
     return Static(result), warnings, None
+
+
+def _shallow_copy_structure(obj: Any) -> Any:
+    if isinstance(obj, MarkedDict):
+        return MarkedDict(dict(obj), obj.mark, obj.end_mark, obj.source_lines)
+    if isinstance(obj, dict):
+        return dict(obj)
+    if isinstance(obj, list):
+        return list(obj)
+    return obj
+
+
+def _ensure_mutable_path(root: Any, path: tuple[str | int, ...]) -> Any:
+    current = root
+    for key in path:
+        child = current[key]
+        copied = _shallow_copy_structure(child)
+        if copied is not child:
+            current[key] = copied
+            current = copied
+        else:
+            current = child
+    return current
 
 
 @dataclass(frozen=True, slots=True)
