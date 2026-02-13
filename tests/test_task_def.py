@@ -1,15 +1,12 @@
 import pytest
 
 from tests.helpers import _mark_recursive
-from unsible.marked_yaml import MarkedStr
-from unsible.task_def import parse_task_def
+from unsible.task_def import RawTask, parse_task_def
 
 
 def _parse(raw: dict):
     raw = _mark_recursive(raw)
-    # huh, needed?
-    raw.setdefault(MarkedStr("_source_file", None, None), "(test)")
-    return parse_task_def(raw)
+    return parse_task_def(RawTask(raw, "(test)"))
 
 
 def test_multiple_modules_in_task_raises():

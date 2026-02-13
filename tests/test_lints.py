@@ -15,16 +15,14 @@ from unsible.lints.no_vars_access import RULE as NO_VARS_ACCESS_RULE
 from unsible.lints.no_vars_access import check as check_no_vars_access
 from unsible.lints.risky_file_permissions import check as check_risky_file_permissions
 from unsible.lints.risky_octal import check as check_risky_octal
-from unsible.marked_yaml import MarkedStr, load_yaml_file
+from unsible.marked_yaml import load_yaml_file
 from unsible.resolver import PlayResolver
-from unsible.task_def import parse_task_def, parse_tasks
+from unsible.task_def import RawTask, parse_task_def, parse_tasks
 
 
 def _parse(raw: dict):
     raw = _mark_recursive(raw)
-    # huh
-    raw.setdefault(MarkedStr("_source_file", None, None), "(test)")
-    return parse_task_def(raw)
+    return parse_task_def(RawTask(raw, "(test)"))
 
 
 def _parse_and_resolve(task_file: Path, playbook_dir: str | None = None, lints=None):
@@ -163,18 +161,12 @@ def test_key_order_no_warn_no_name():
     assert warnings == []
 
 
-def test_key_order_skips_underscore_prefixed_keys():
-    td = _parse({"_source_file": "(test)", "name": "test", "debug": {"msg": "hi"}})
-    warnings = check_key_order(td)
-    assert warnings == []
-
-
 def test_key_order_block_before_always():
     td = _parse(
         {
             "name": "test",
-            "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}],
-            "always": [{"debug": {"msg": "bye"}, "_source_file": "(test)"}],
+            "block": [{"debug": {"msg": "hi"}}],
+            "always": [{"debug": {"msg": "bye"}}],
         }
     )
     warnings = check_key_order(td)
@@ -185,8 +177,8 @@ def test_key_order_always_before_block_warns():
     td = _parse(
         {
             "name": "test",
-            "always": [{"debug": {"msg": "bye"}, "_source_file": "(test)"}],
-            "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}],
+            "always": [{"debug": {"msg": "bye"}}],
+            "block": [{"debug": {"msg": "hi"}}],
         }
     )
     warnings = check_key_order(td)
@@ -198,9 +190,9 @@ def test_key_order_block_rescue_always():
     td = _parse(
         {
             "name": "test",
-            "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}],
-            "rescue": [{"debug": {"msg": "err"}, "_source_file": "(test)"}],
-            "always": [{"debug": {"msg": "bye"}, "_source_file": "(test)"}],
+            "block": [{"debug": {"msg": "hi"}}],
+            "rescue": [{"debug": {"msg": "err"}}],
+            "always": [{"debug": {"msg": "bye"}}],
         }
     )
     warnings = check_key_order(td)
@@ -208,14 +200,14 @@ def test_key_order_block_rescue_always():
 
 
 def test_key_order_non_tail_after_block_warns():
-    td = _parse({"name": "test", "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}], "when": "true"})
+    td = _parse({"name": "test", "block": [{"debug": {"msg": "hi"}}], "when": "true"})
     warnings = check_key_order(td)
     assert len(warnings) == 1
     assert "expected 'when' before 'block'" in warnings[0].message
 
 
 def test_key_order_block_last_no_warn():
-    td = _parse({"name": "test", "when": "true", "block": [{"debug": {"msg": "hi"}, "_source_file": "(test)"}]})
+    td = _parse({"name": "test", "when": "true", "block": [{"debug": {"msg": "hi"}}]})
     warnings = check_key_order(td)
     assert warnings == []
 
@@ -224,12 +216,11 @@ def test_lint_task_recurses_into_blocks():
     raw = _mark_recursive(
         {
             "block": [
-                {"debug": {"msg": "hi"}, "when": "{{ wrapped }}", "_source_file": "(test)"},
+                {"debug": {"msg": "hi"}, "when": "{{ wrapped }}"},
             ],
-            "_source_file": "(test)",
         }
     )
-    td = parse_task_def(raw)
+    td = parse_task_def(RawTask(raw, "(test)"))
     warnings = lint_task(td)
     assert any("remove the '{{ }}'" in w.message for w in warnings)
 

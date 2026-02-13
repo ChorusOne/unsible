@@ -195,10 +195,10 @@ def test_role_defaults_main_directory_preferred_over_file(tmp_path):
 
 def _make_parsed_play(play, play_idx, playbook_dir, playbook_filename):
     from unsible.resolver import PlayResolver
-    from unsible.task_def import parse_handlers, parse_tasks
+    from unsible.task_def import parse_raw_handlers, parse_raw_tasks
 
-    task_defs = parse_tasks(play.tasks, playbook_filename)
-    play_handlers = parse_handlers(play.handlers, playbook_filename) if play.handlers else []
+    task_defs = parse_raw_tasks(play.tasks)
+    play_handlers = parse_raw_handlers(play.handlers) if play.handlers else []
     resolver = PlayResolver(playbook_dir, play_handlers, [])
     task_defs, lint_warnings = resolver.resolve(task_defs)
     return ParsedPlay(

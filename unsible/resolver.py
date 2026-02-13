@@ -5,7 +5,7 @@ from pathlib import Path
 from unsible import builtin_rules
 from unsible.errors import Diagnostic, FileNote
 from unsible.lints import LintFn
-from unsible.marked_yaml import MarkedDict, MarkedStr, load_yaml_file
+from unsible.marked_yaml import MarkedDict, load_yaml_file
 from unsible.partial_evaluation import AnalyzedValue
 from unsible.play import find_role_base
 from unsible.task_def import (
@@ -18,7 +18,6 @@ from unsible.task_def import (
     TemplateTaskDef,
     parse_handlers,
     parse_tasks,
-    set_source_file_recursive,
 )
 
 
@@ -196,21 +195,15 @@ class PlayResolver:
         role_name = task_def.role_name
         tasks_from = task_def.tasks_from
         try:
-            role_task_dicts = load_role_tasks(role_name, self.playbook_dir, tasks_from)
+            role_task_dicts, role_source = load_role_tasks(role_name, self.playbook_dir, tasks_from)
         except FileNotFoundError as e:
             diagnostics.append(Diagnostic.from_task_def(str(e), builtin_rules.FILE_NOT_FOUND, task_def))
             return task_def, diagnostics
 
-        for td in role_task_dicts:
-            td[MarkedStr("_role", None, None)] = role_name
+        children = parse_tasks(role_task_dicts, role_source, role=role_name)
 
-        role_source = f"roles/{role_name}/tasks/{tasks_from or 'main'}.yml"
-        children = parse_tasks(role_task_dicts, role_source)
-
-        role_handler_dicts = load_role_handlers(role_name, self.playbook_dir)
-        for hd in role_handler_dicts:
-            hd[MarkedStr("_role", None, None)] = role_name
-        handler_defs = parse_handlers(role_handler_dicts, role_source) if role_handler_dicts else []
+        role_handler_dicts, handler_source = load_role_handlers(role_name, self.playbook_dir)
+        handler_defs = parse_handlers(role_handler_dicts, handler_source, role=role_name) if role_handler_dicts else []
 
         for handler_def in handler_defs:
             diagnostics.extend(handler_index.register(handler_def))
@@ -248,7 +241,9 @@ class PlayResolver:
         return replace(task_def, children=resolved_children, children_source=abs_resolved), child_diags
 
 
-def load_role_tasks(role_name: str, playbook_dir: str = ".", tasks_from: str | None = None) -> list[MarkedDict]:
+def load_role_tasks(
+    role_name: str, playbook_dir: str = ".", tasks_from: str | None = None
+) -> tuple[list[MarkedDict], str]:
     role_base = find_role_base(playbook_dir)
     if not role_base:
         raise FileNotFoundError(f"Roles directory not found for {role_name}")
@@ -279,31 +274,28 @@ def load_role_tasks(role_name: str, playbook_dir: str = ".", tasks_from: str | N
     tasks = load_yaml_file(found)
 
     if not tasks:
-        return []
+        return [], ""
 
     abs_found = os.path.abspath(found)
-    set_source_file_recursive(tasks, abs_found)
-
-    return tasks
+    return tasks, abs_found
 
 
-def load_role_handlers(role_name: str, playbook_dir: str = ".") -> list[MarkedDict]:
+def load_role_handlers(role_name: str, playbook_dir: str = ".") -> tuple[list[MarkedDict], str]:
     role_base = find_role_base(playbook_dir)
     if not role_base:
-        return []
+        return [], ""
 
     for ext in "yml", "yaml":
         handlers_path = os.path.join(role_base, role_name, "handlers", f"main.{ext}")
         if os.path.exists(handlers_path):
             handlers = load_yaml_file(handlers_path)
             if not handlers:
-                return []
+                return [], ""
 
             abs_found = os.path.abspath(handlers_path)
-            set_source_file_recursive(handlers, abs_found)
-            return handlers
+            return handlers, abs_found
 
-    return []
+    return [], ""
 
 
 def resolve_tasks_path(

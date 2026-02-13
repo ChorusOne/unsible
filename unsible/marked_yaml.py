@@ -83,9 +83,6 @@ class MarkedDict(dict):
         self.end_mark = end_mark
         self.source_lines = source_lines
 
-    # TODO: this str is because we inject data into the
-    # MarkedDict with the task, which has more downstream hacky effects
-    # it should be removed
     def __getitem__(self, key: str | MarkedKey) -> Any:
         return super().__getitem__(key)
 

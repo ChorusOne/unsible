@@ -18,8 +18,8 @@ from unsible.resolver import PlayResolver
 from unsible.task_def import (
     HandlerTaskDef,
     TaskDef,
-    parse_handlers,
-    parse_tasks,
+    parse_raw_handlers,
+    parse_raw_tasks,
 )
 
 
@@ -68,8 +68,8 @@ def parse_playbook_plays(playbook_path: str, lints: list[LintFn]) -> Generator[P
     playbook_filename = os.path.basename(playbook_path)
 
     for play_idx, play in enumerate(plays):
-        task_defs = parse_tasks(play.tasks, playbook_filename)
-        play_handlers = parse_handlers(play.handlers, playbook_filename) if play.handlers else []
+        task_defs = parse_raw_tasks(play.tasks)
+        play_handlers = parse_raw_handlers(play.handlers) if play.handlers else []
         resolver = PlayResolver(playbook_dir, play_handlers, lints)
         task_defs, lint_warnings = resolver.resolve(task_defs)
         pp = ParsedPlay(

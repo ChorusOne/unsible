@@ -10,7 +10,7 @@ from unsible.marked_yaml import (
     load_yaml_file_all,
     load_yaml_vars_file,
 )
-from unsible.task_def import set_source_file_recursive
+from unsible.task_def import RawTask
 
 RoleDependency = tuple[str, str | list | None, dict]
 
@@ -81,8 +81,8 @@ def resolve_role_dependencies(
 class Play:
     name: str | None
     hosts: list[str]
-    tasks: list[MarkedDict]
-    handlers: list[MarkedDict]
+    tasks: list[RawTask]
+    handlers: list[RawTask]
     vars: dict
     roles: list[str] = field(default_factory=list)
     role_defaults: dict = field(default_factory=dict)
@@ -168,8 +168,6 @@ class Play:
                     MarkedStr("include_role", None, None): MarkedDict(
                         {MarkedStr("name", None, None): role_name}, None, None, ()
                     ),
-                    MarkedStr("_role", None, None): role_name,
-                    MarkedStr("_source_file", None, None): playbook_filename,
                 },
                 mark,
                 end_mark,
@@ -180,18 +178,16 @@ class Play:
             if metadata:
                 include_role_task.update(metadata)
 
-            play_tasks.append(include_role_task)
+            play_tasks.append(RawTask(include_role_task, playbook_filename, role_name))
 
         if "tasks" in play_dict:
             tasks = play_dict["tasks"]
-            set_source_file_recursive(tasks, playbook_filename)
-            play_tasks.extend(tasks)
+            play_tasks.extend(RawTask(t, playbook_filename) for t in tasks)
 
-        play_handlers: list[MarkedDict] = []
+        play_handlers: list[RawTask] = []
         if "handlers" in play_dict:
             raw_handlers = play_dict["handlers"]
-            set_source_file_recursive(raw_handlers, playbook_filename)
-            play_handlers.extend(raw_handlers)
+            play_handlers.extend(RawTask(h, playbook_filename) for h in raw_handlers)
 
         role_names = [r[0] for r in resolved_roles]
 

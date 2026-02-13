@@ -20,7 +20,7 @@ _TAIL_ORDER = ["block", "rescue", "always"]
 
 def check(task_def: TaskDef) -> list[Diagnostic]:
     raw_keys = list(task_def._raw_dict.keys())
-    keys = [k for k in raw_keys if not k.startswith("_") and k.mark is not None]
+    keys = [k for k in raw_keys if k.mark is not None]
     keys = sorted(keys, key=lambda x: x.mark.line)
     key_strs = [str(k) for k in keys]
 

@@ -44,8 +44,8 @@ def test_role_as_string_list(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 1
-    assert tasks[0]["include_role"]["name"] == "web"
-    assert tasks[0]["_role"] == "web"
+    assert tasks[0].task_dict["include_role"]["name"] == "web"
+    assert tasks[0].role == "web"
 
 
 def test_role_with_metadata(temp_dir):
@@ -59,8 +59,8 @@ def test_role_with_metadata(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 1
-    assert tasks[0]["include_role"]["name"] == "db"
-    assert tasks[0]["when"] == 'env == "production"'
+    assert tasks[0].task_dict["include_role"]["name"] == "db"
+    assert tasks[0].task_dict["when"] == 'env == "production"'
 
 
 def test_multiple_roles_mixed_formats(temp_dir):
@@ -75,10 +75,10 @@ def test_multiple_roles_mixed_formats(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 2
-    assert tasks[0]["include_role"]["name"] == "web"
-    assert "when" not in tasks[0]
-    assert tasks[1]["include_role"]["name"] == "db"
-    assert tasks[1]["when"] == "True"
+    assert tasks[0].task_dict["include_role"]["name"] == "web"
+    assert "when" not in tasks[0].task_dict
+    assert tasks[1].task_dict["include_role"]["name"] == "db"
+    assert tasks[1].task_dict["when"] == "True"
 
 
 def test_role_metadata_preserved_on_include_role(temp_dir):
@@ -91,8 +91,8 @@ def test_role_metadata_preserved_on_include_role(temp_dir):
     assert len(plays) == 1
     tasks = plays[0].tasks
 
-    assert tasks[0]["include_role"]["name"] == "app"
-    assert tasks[0]["when"] == "True"
+    assert tasks[0].task_dict["include_role"]["name"] == "app"
+    assert tasks[0].task_dict["when"] == "True"
 
 
 def test_roles_execute_before_tasks(temp_dir):
@@ -106,8 +106,8 @@ def test_roles_execute_before_tasks(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 2
-    assert tasks[0]["include_role"]["name"] == "first"
-    assert tasks[1]["debug"]["msg"] == "from tasks"
+    assert tasks[0].task_dict["include_role"]["name"] == "first"
+    assert tasks[1].task_dict["debug"]["msg"] == "from tasks"
 
 
 def test_role_defaults_are_loaded(temp_dir):
@@ -171,13 +171,13 @@ def test_parse_multiple_plays(temp_dir):
     assert plays[0].name == "First play"
     assert plays[0].hosts == ["all"]
     assert len(plays[0].tasks) == 1
-    assert plays[0].tasks[0]["debug"]["msg"] == "task 1"
+    assert plays[0].tasks[0].task_dict["debug"]["msg"] == "task 1"
 
     assert plays[1].name == "Second play"
     assert plays[1].hosts == ["localhost"]
     assert len(plays[1].tasks) == 2
-    assert plays[1].tasks[0]["debug"]["msg"] == "task 2"
-    assert plays[1].tasks[1]["debug"]["msg"] == "task 3"
+    assert plays[1].tasks[0].task_dict["debug"]["msg"] == "task 2"
+    assert plays[1].tasks[1].task_dict["debug"]["msg"] == "task 3"
 
 
 def test_role_dependencies_resolved(temp_dir):
@@ -197,8 +197,8 @@ def test_role_dependencies_resolved(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 2
-    assert tasks[0]["include_role"]["name"] == "base"
-    assert tasks[1]["include_role"]["name"] == "app"
+    assert tasks[0].task_dict["include_role"]["name"] == "base"
+    assert tasks[1].task_dict["include_role"]["name"] == "app"
 
 
 def test_role_dependencies_with_when_condition(temp_dir):
@@ -222,9 +222,9 @@ def test_role_dependencies_with_when_condition(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 2
-    assert tasks[0]["include_role"]["name"] == "backup"
-    assert tasks[0]["when"] == "backups is defined"
-    assert tasks[1]["include_role"]["name"] == "app"
+    assert tasks[0].task_dict["include_role"]["name"] == "backup"
+    assert tasks[0].task_dict["when"] == "backups is defined"
+    assert tasks[1].task_dict["include_role"]["name"] == "app"
 
 
 def test_role_dependencies_deduplication(temp_dir):
@@ -250,7 +250,7 @@ def test_role_dependencies_deduplication(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 3
-    role_names = [t["include_role"]["name"] for t in tasks]
+    role_names = [t.task_dict["include_role"]["name"] for t in tasks]
     assert role_names == ["common", "web", "api"]
 
 
@@ -277,7 +277,7 @@ def test_role_dependencies_transitive(temp_dir):
     tasks = plays[0].tasks
 
     assert len(tasks) == 3
-    role_names = [t["include_role"]["name"] for t in tasks]
+    role_names = [t.task_dict["include_role"]["name"] for t in tasks]
     assert role_names == ["level1", "level2", "level3"]
 
 

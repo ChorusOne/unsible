@@ -10,7 +10,7 @@ from unsible.plan_context import (
     scan_shared_var_deps,
 )
 from unsible.resolver import PlayResolver
-from unsible.task_def import parse_tasks, set_source_file_recursive
+from unsible.task_def import RawTask, parse_raw_tasks
 
 _DUMMY_MARK = Mark("dummy mark", 0, 0, 0, None, 0)
 
@@ -102,10 +102,12 @@ def make_context(
 
 def build_from_dicts(builder: PlanBuilder, task_dicts: list[dict]) -> Result:
     source = builder.ctx.source_file or "(test)"
-    task_dicts = [_mark_recursive(t) for t in task_dicts]
+    raw_tasks = []
     for t in task_dicts:
-        set_source_file_recursive([t], source, only_if_missing=True)
-    task_defs = parse_tasks(task_dicts, source)
+        task_role = t.pop("_role", None)
+        marked = _mark_recursive(t)
+        raw_tasks.append(RawTask(marked, source, task_role))
+    task_defs = parse_raw_tasks(raw_tasks)
     resolver = PlayResolver(builder.playbook_dir, builder.play_handlers, builder._lints)
     task_defs, resolver_diagnostics = resolver.resolve(task_defs)
     result = builder.build(task_defs)

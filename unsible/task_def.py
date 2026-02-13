@@ -14,9 +14,15 @@ if TYPE_CHECKING:
     )
     from unsible.rule import Rule
 
+
+@dataclass(frozen=True, slots=True)
+class RawTask:
+    task_dict: MarkedDict
+    source_file: str
+    role: str | None = None
+
+
 NON_MODULE_KEYS = {
-    "_role",
-    "_source_file",
     "args",
     "changed_when",
     "delegate_to",
@@ -156,18 +162,12 @@ TaskDef = (
 )
 
 
-def parse_tasks(task_dicts: list[MarkedDict], source_file: str) -> list[TaskDef]:
-    set_source_file_recursive(task_dicts, source_file, only_if_missing=True)
-    return [parse_task_def(raw) for raw in task_dicts]
+def parse_tasks(task_dicts: list[MarkedDict], source_file: str, role: str | None = None) -> list[TaskDef]:
+    return [parse_task_def(RawTask(td, source_file, role)) for td in task_dicts]
 
 
-def set_source_file_recursive(task_list: list[MarkedDict], source_file: str, only_if_missing: bool = False) -> None:
-    for task in task_list:
-        if not only_if_missing or "_source_file" not in task:
-            # FIXME
-            task[MarkedStr("_source_file", None, None)] = source_file
-        if "block" in task:
-            set_source_file_recursive(task["block"], source_file, only_if_missing)
+def parse_raw_tasks(raw_tasks: list[RawTask]) -> list[TaskDef]:
+    return [parse_task_def(raw) for raw in raw_tasks]
 
 
 def extract_module(task_dict: MarkedDict) -> list[tuple[str, str]]:
@@ -268,9 +268,10 @@ def _analyze_module_args(module_args: MarkedDict | MarkedStr | None, module: str
     return analyze_structure(module_args, condition_paths=condition_paths)
 
 
-def _extract_base_fields(task_dict: MarkedDict) -> dict[str, Any]:
+def _extract_base_fields(raw: RawTask) -> dict[str, Any]:
     from unsible.partial_evaluation import AnalyzedValue, analyze_loop
 
+    task_dict = raw.task_dict
     loop, loop_var = _normalize_loop(task_dict)
 
     first_found = None
@@ -291,8 +292,8 @@ def _extract_base_fields(task_dict: MarkedDict) -> dict[str, Any]:
         notify = [AnalyzedValue.from_string(n) for n in raw_strings]
 
     return {
-        "source_file": task_dict["_source_file"],
-        "role": task_dict.get("_role"),
+        "source_file": raw.source_file,
+        "role": raw.role,
         "name": task_dict.get("name"),
         "when": _analyze_when(task_dict.get("when", True)),
         "register": task_dict.get("register"),
@@ -306,10 +307,9 @@ def _extract_base_fields(task_dict: MarkedDict) -> dict[str, Any]:
     }
 
 
-def parse_task_def(task_dict: MarkedDict) -> TaskDef:
-    assert "_source_file" in task_dict, f"task_dict must have _source_file set: {task_dict}"
-
-    base = _extract_base_fields(task_dict)
+def parse_task_def(raw: RawTask) -> TaskDef:
+    task_dict = raw.task_dict
+    base = _extract_base_fields(raw)
     modules = extract_module(task_dict)
 
     if len(modules) == 0:
@@ -328,9 +328,7 @@ def parse_task_def(task_dict: MarkedDict) -> TaskDef:
             raise ValueError(f"'{key}' is not a valid attribute for a Block")
 
         raw_block_tasks = task_dict.get("block", [])
-        source_file = task_dict.get("_source_file", "")
-        set_source_file_recursive(raw_block_tasks, source_file, only_if_missing=True)
-        parsed_block_tasks = [parse_task_def(t) for t in raw_block_tasks]
+        parsed_block_tasks = [parse_task_def(RawTask(t, raw.source_file, raw.role)) for t in raw_block_tasks]
         return BlockTaskDef(
             **base,
             block_tasks=parsed_block_tasks,
@@ -422,8 +420,8 @@ def parse_task_def(task_dict: MarkedDict) -> TaskDef:
     )
 
 
-def parse_handler_def(handler_dict: MarkedDict) -> HandlerTaskDef:
-    assert "_source_file" in handler_dict, "handler_dict must have _source_file set"
+def parse_handler_def(raw: RawTask) -> HandlerTaskDef:
+    handler_dict = raw.task_dict
 
     name = handler_dict.get("name")
     if not name:
@@ -461,15 +459,18 @@ def parse_handler_def(handler_dict: MarkedDict) -> HandlerTaskDef:
         listen=listen,
         loop=analyze_loop(loop),
         loop_var=loop_var,
-        source_file=handler_dict["_source_file"],
-        role=handler_dict.get("_role"),
+        source_file=raw.source_file,
+        role=raw.role,
         _raw_dict=handler_dict,
     )
 
 
-def parse_handlers(handler_dicts: list[MarkedDict], source_file: str) -> list[HandlerTaskDef]:
-    set_source_file_recursive(handler_dicts, source_file, only_if_missing=True)
-    return [parse_handler_def(raw) for raw in handler_dicts]
+def parse_handlers(handler_dicts: list[MarkedDict], source_file: str, role: str | None = None) -> list[HandlerTaskDef]:
+    return [parse_handler_def(RawTask(hd, source_file, role)) for hd in handler_dicts]
+
+
+def parse_raw_handlers(raw_tasks: list[RawTask]) -> list[HandlerTaskDef]:
+    return [parse_handler_def(raw) for raw in raw_tasks]
 
 
 def _matches_type(value: Any, hint: Any) -> bool:
