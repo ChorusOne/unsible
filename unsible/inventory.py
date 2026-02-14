@@ -239,25 +239,34 @@ def _load_vars_from_yaml(path: Path) -> dict[str, Any]:
 
 
 @functools.cache
+def _vars_dir_index(vars_dir: Path) -> tuple[dict[str, list[Path]], set[str]]:
+    if not vars_dir.exists():
+        return {}, set()
+    files: dict[str, list[Path]] = {}
+    subdirs: set[str] = set()
+    for p in vars_dir.glob("*.yml"):
+        files.setdefault(p.stem, []).append(p)
+    for p in vars_dir.glob("*.yaml"):
+        files.setdefault(p.stem, []).append(p)
+    for p in vars_dir.iterdir():
+        if p.is_dir():
+            subdirs.add(p.name)
+    return files, subdirs
+
+
+@functools.cache
 def load_host_vars(
     inventory_dir: Path, hostname: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
 ) -> dict[str, Any]:
     host_vars_dir = inventory_dir / "host_vars"
-    if not host_vars_dir.exists():
-        return {}
+    file_index, subdirs = _vars_dir_index(host_vars_dir)
 
     vars_dict: dict[str, Any] = {}
+    for path in file_index.get(hostname, []):
+        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(path), hash_behaviour)
 
-    host_file = host_vars_dir / f"{hostname}.yml"
-    if host_file.exists():
-        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(host_file), hash_behaviour)
-
-    host_file_yaml = host_vars_dir / f"{hostname}.yaml"
-    if host_file_yaml.exists():
-        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(host_file_yaml), hash_behaviour)
-
-    host_dir = host_vars_dir / hostname
-    if host_dir.is_dir():
+    if hostname in subdirs:
+        host_dir = host_vars_dir / hostname
         for vars_file in sorted(host_dir.glob("*.yml")) + sorted(host_dir.glob("*.yaml")):
             vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(vars_file), hash_behaviour)
 
@@ -269,21 +278,14 @@ def load_group_vars(
     inventory_dir: Path, group_name: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
 ) -> dict[str, Any]:
     group_vars_dir = inventory_dir / "group_vars"
-    if not group_vars_dir.exists():
-        return {}
+    file_index, subdirs = _vars_dir_index(group_vars_dir)
 
     vars_dict: dict[str, Any] = {}
+    for path in file_index.get(group_name, []):
+        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(path), hash_behaviour)
 
-    group_file = group_vars_dir / f"{group_name}.yml"
-    if group_file.exists():
-        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(group_file), hash_behaviour)
-
-    group_file_yaml = group_vars_dir / f"{group_name}.yaml"
-    if group_file_yaml.exists():
-        vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(group_file_yaml), hash_behaviour)
-
-    group_dir = group_vars_dir / group_name
-    if group_dir.is_dir():
+    if group_name in subdirs:
+        group_dir = group_vars_dir / group_name
         for vars_file in sorted(group_dir.glob("*.yml")) + sorted(group_dir.glob("*.yaml")):
             vars_dict = _merge_vars(vars_dict, _load_vars_from_yaml(vars_file), hash_behaviour)
 
