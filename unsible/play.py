@@ -1,5 +1,7 @@
+import functools
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from unsible.ansible_config import find_ansible_cfg, parse_ansible_cfg
@@ -206,15 +208,16 @@ class Play:
         )
 
 
-def find_role_base(playbook_dir: str) -> str | None:
+@functools.cache
+def find_role_base(playbook_dir: str) -> Path | None:
     current = os.path.abspath(playbook_dir)
     while current != os.path.dirname(current):
         roles_path = os.path.join(current, "roles")
         if os.path.isdir(roles_path):
-            return roles_path
+            return Path(roles_path)
         current = os.path.dirname(current)
     if os.path.isdir("roles"):
-        return "roles"
+        return Path("roles")
     return None
 
 

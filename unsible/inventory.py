@@ -238,6 +238,7 @@ def _load_vars_from_yaml(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+@functools.cache
 def load_host_vars(
     inventory_dir: Path, hostname: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
 ) -> dict[str, Any]:
@@ -263,6 +264,7 @@ def load_host_vars(
     return vars_dict
 
 
+@functools.cache
 def load_group_vars(
     inventory_dir: Path, group_name: str, hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
 ) -> dict[str, Any]:

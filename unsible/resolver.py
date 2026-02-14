@@ -1,3 +1,4 @@
+import functools
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -91,7 +92,7 @@ def _resolve_template(
     assert isinstance(task_def.source, StaticTemplateSource)
     src = task_def.source.src
     resolved = resolve_template_path(src, playbook_dir, role, task_def.source_file)
-    if not resolved or not resolved.exists():
+    if not resolved:
         return task_def, [
             Diagnostic.from_task_def(
                 f"Template file not found: '{src}'",
@@ -298,6 +299,7 @@ def load_role_handlers(role_name: str, playbook_dir: str = ".") -> tuple[list[Ma
     return [], ""
 
 
+@functools.cache
 def resolve_tasks_path(
     src: str, playbook_dir: str, role: str | None = None, source_file: str | None = None
 ) -> Path | None:
@@ -331,6 +333,7 @@ def resolve_tasks_path(
     return None
 
 
+@functools.cache
 def resolve_template_path(
     src: str, playbook_dir: str, role: str | None = None, source_file: str | None = None
 ) -> Path | None:

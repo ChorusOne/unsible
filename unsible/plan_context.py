@@ -152,7 +152,7 @@ class PlanContext:
             raw.setdefault("ansible_host", self.host)
             raw.setdefault("ansible_hostname", self.host)
             if self.role:
-                raw["role_path"] = str(Path(self.playbook_dir) / "roles" / self.role)
+                raw["role_path"] = os.path.join(self.playbook_dir, "roles", self.role)
             self._resolving_context = ResolvingContext(
                 raw_vars=raw,
                 jinja_env=self.jinja_env,
@@ -279,7 +279,7 @@ class PlanContext:
         if self.role:
             role_base = find_role_base(self.playbook_dir)
             if role_base:
-                search_paths.append(Path(role_base) / self.role / "vars" / src)
+                search_paths.append(role_base / self.role / "vars" / src)
 
         search_paths.extend(
             [
@@ -333,7 +333,7 @@ class PlanContext:
         if self.role:
             role_base = find_role_base(self.playbook_dir)
             if role_base:
-                role_plugins = Path(role_base) / self.role / "lookup_plugins"
+                role_plugins = role_base / self.role / "lookup_plugins"
                 if role_plugins.exists():
                     search_paths.append(role_plugins)
 
@@ -391,7 +391,7 @@ class PlanContext:
                 if self.role:
                     role_base = find_role_base(self.playbook_dir)
                     if role_base:
-                        search_paths.append(Path(role_base) / self.role / "files" / file_path)
+                        search_paths.append(role_base / self.role / "files" / file_path)
 
                 search_paths.extend(
                     [
@@ -426,7 +426,7 @@ class PlanContext:
                 if self.role:
                     role_base = find_role_base(self.playbook_dir)
                     if role_base:
-                        role_path = Path(role_base) / self.role / file_path
+                        role_path = role_base / self.role / file_path
                         if role_path.exists():
                             return True
 

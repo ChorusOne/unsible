@@ -832,7 +832,7 @@ class PlanBuilder:
 
             src = concrete_src
             resolved_path = self.ctx.resolve_template_path(src)
-            if not resolved_path or not resolved_path.exists():
+            if not resolved_path:
                 return Err(
                     Diagnostic.from_task_def(f"Template not found: {src}", builtin_rules.FILE_NOT_FOUND, task_def)
                 )
