@@ -39,25 +39,30 @@ class Unresolved:
 class ResolvingContext(Mapping[str, Any]):
     def __init__(
         self,
-        raw_vars: dict[str, Any],
+        raw_vars: Mapping[str, Any],
         runtime_var_registry: dict[str, RegisteredVar],
         jinja_env: Environment,
         safe_lookup_names: frozenset[str],
     ):
         self._raw = raw_vars
-        self._cache: dict[str, Any] = {}
+        self._cache_stack: list[dict[str, Any]] = [{}]
         self._runtime_var_registry = runtime_var_registry
         self._jinja_env = jinja_env
         self._safe_lookup_names = safe_lookup_names
         self._resolving: set[str] = set()
 
     def __getitem__(self, key: str) -> Any:
-        if key in self._cache:
-            return self._cache[key]
+        top = self._cache_stack[-1]
+        if key in top:
+            return top[key]
         if key not in self._raw:
             raise KeyError(key)
-        resolved = self._resolve(key, self._raw[key])
-        self._cache[key] = resolved
+        raw = self._raw[key]
+        for layer in self._cache_stack[:-1]:
+            if key in layer and layer[key] is raw:
+                return raw
+        resolved = self._resolve(key, raw)
+        top[key] = resolved
         return resolved
 
     def __contains__(self, key: object) -> bool:
@@ -69,8 +74,17 @@ class ResolvingContext(Mapping[str, Any]):
     def __len__(self) -> int:
         return len(self._raw)
 
-    def clear_cache(self) -> None:
-        self._cache.clear()
+    def push_cache(self, new_raw: Mapping[str, Any]) -> None:
+        self._raw = new_raw
+        self._cache_stack.append({})
+
+    def pop_cache(self, new_raw: Mapping[str, Any]) -> None:
+        if len(self._cache_stack) > 1:
+            self._cache_stack.pop()
+        self._raw = new_raw
+
+    def invalidate_current(self) -> None:
+        self._cache_stack[-1].clear()
 
     def _resolve(self, key: str, value: Any) -> Any:
         if isinstance(value, RuntimeTemplate):
@@ -100,7 +114,7 @@ class ResolvingContext(Mapping[str, Any]):
 
             optional = _find_optional_vars(analyzed.analysis.ast)
             required = analyzed.analysis.all_vars - optional
-            missing = required - frozenset(self._raw) - runtime_names
+            missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
             if missing:
                 return Unresolved(var=key, template=value, missing=missing)
 

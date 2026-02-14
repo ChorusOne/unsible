@@ -229,11 +229,9 @@ def test_context_cache_invalidated_by_scope():
     ctx1 = ctx.build_context()
     ctx.push_scope(role="myrole")
     ctx2 = ctx.build_context()
-    assert ctx1 is not ctx2
     assert "role_path" in ctx2
     ctx.pop_scope()
     ctx3 = ctx.build_context()
-    assert ctx2 is not ctx3
     assert "role_path" not in ctx3
 
 

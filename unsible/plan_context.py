@@ -1,10 +1,48 @@
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, TypeVar
+
+
+class OverlayDict(Mapping[str, Any]):
+    __slots__ = ("_parent", "_own")
+
+    def __init__(self, parent: "Mapping[str, Any]", own: dict[str, Any]):
+        self._parent = parent
+        self._own = own
+
+    def __getitem__(self, key: str) -> Any:
+        try:
+            return self._own[key]
+        except KeyError:
+            return self._parent[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._own or key in self._parent
+
+    def __iter__(self) -> Iterator[str]:
+        seen = set(self._own)
+        yield from self._own
+        for key in self._parent:
+            if key not in seen:
+                yield key
+
+    def __len__(self) -> int:
+        n = len(self._parent)
+        for key in self._own:
+            if key not in self._parent:
+                n += 1
+        return n
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._own[key] = value
+
+    def keys(self):
+        return set(self._own) | set(self._parent.keys())
+
 
 from jinja2 import Environment
 
@@ -37,9 +75,9 @@ WarnCallback = Callable[[str, "Rule", "TaskDef"], None]
 
 @dataclass(frozen=True, slots=True)
 class Scope:
-    static_vars: dict[str, Any] = field(default_factory=dict)
+    static_vars: "dict[str, Any] | OverlayDict" = field(default_factory=dict)
     runtime_vars: list[str] = field(default_factory=list)
-    changed_var_names: set[str] = field(default_factory=set)
+    pushed_cache: bool = False
     role: str | None = None
     source_file: str | None = None
 
@@ -140,21 +178,20 @@ class PlanContext:
     def warn(self, message: str, rule: Rule, task_def: "TaskDef"):
         self._warn(message, rule, task_def)
 
-    def _invalidate_resolving_context(self):
-        self._resolving_context = None
+    def _make_raw_overlay(self) -> OverlayDict:
+        raw = OverlayDict(self.static_vars, dict(self._jinja_globals))
+        if "ansible_host" not in raw:
+            raw["ansible_host"] = self.host
+        if "ansible_hostname" not in raw:
+            raw["ansible_hostname"] = self.host
+        if self.role:
+            raw["role_path"] = os.path.join(self.playbook_dir, "roles", self.role)
+        return raw
 
     def _get_resolving_context(self) -> ResolvingContext:
         if self._resolving_context is None:
-            raw = {
-                **self._jinja_globals,
-                **self.static_vars,
-            }
-            raw.setdefault("ansible_host", self.host)
-            raw.setdefault("ansible_hostname", self.host)
-            if self.role:
-                raw["role_path"] = os.path.join(self.playbook_dir, "roles", self.role)
             self._resolving_context = ResolvingContext(
-                raw_vars=raw,
+                raw_vars=self._make_raw_overlay(),
                 jinja_env=self.jinja_env,
                 runtime_var_registry=self._runtime_var_registry,
                 safe_lookup_names=self.safe_lookup_names,
@@ -170,21 +207,9 @@ class PlanContext:
     ):
         parent = self._scope_stack[-1]
 
-        changed_var_names: set[str] = set()
-        context_changed = False
-        if vars:
-            new_static = {**parent.static_vars, **vars}
-            changed_var_names = set(vars.keys())
-            context_changed = True
-        else:
-            new_static = parent.static_vars
-
+        new_static = OverlayDict(parent.static_vars, vars) if vars else parent.static_vars
         effective_role = role if role is not None else parent.role
-        if effective_role != parent.role:
-            context_changed = True
-
-        if context_changed:
-            self._invalidate_resolving_context()
+        context_changed = bool(vars) or effective_role != parent.role
 
         runtime_vars_list: list[str] = []
         if runtime_vars:
@@ -192,10 +217,23 @@ class PlanContext:
                 self._runtime_var_registry[var_name] = RegisteredVar(module=None, var_name=var_name)
                 runtime_vars_list.append(var_name)
 
+        pushed_cache = False
+        if context_changed:
+            rc = self._get_resolving_context()
+            raw = OverlayDict(new_static, dict(self._jinja_globals))
+            if "ansible_host" not in raw:
+                raw["ansible_host"] = self.host
+            if "ansible_hostname" not in raw:
+                raw["ansible_hostname"] = self.host
+            if effective_role:
+                raw["role_path"] = os.path.join(self.playbook_dir, "roles", effective_role)
+            rc.push_cache(raw)
+            pushed_cache = True
+
         new_scope = Scope(
             static_vars=new_static,
             runtime_vars=runtime_vars_list,
-            changed_var_names=changed_var_names,
+            pushed_cache=pushed_cache,
             role=effective_role,
             source_file=source_file if source_file is not None else parent.source_file,
         )
@@ -207,11 +245,8 @@ class PlanContext:
         scope = self._scope_stack.pop()
         for var_name in scope.runtime_vars:
             self._runtime_var_registry.pop(var_name, None)
-        context_changed = bool(scope.changed_var_names)
-        if not context_changed and scope.role != self._scope_stack[-1].role:
-            context_changed = True
-        if context_changed:
-            self._invalidate_resolving_context()
+        if scope.pushed_cache and self._resolving_context is not None:
+            self._resolving_context.pop_cache(self._make_raw_overlay())
 
     @contextmanager
     def scoped(
@@ -239,7 +274,7 @@ class PlanContext:
         return names
 
     @property
-    def static_vars(self) -> dict[str, Any]:
+    def static_vars(self) -> "dict[str, Any] | OverlayDict":
         return self._scope_stack[-1].static_vars
 
     @property
@@ -256,12 +291,14 @@ class PlanContext:
 
     def register_static_var(self, name: str, value: Any):
         self.current_scope.static_vars[name] = value
-        self._invalidate_resolving_context()
+        if self._resolving_context is not None:
+            self._resolving_context.invalidate_current()
 
     def register_static_var_global(self, name: str, value: Any):
         for scope in self._scope_stack:
             scope.static_vars[name] = value
-        self._invalidate_resolving_context()
+        if self._resolving_context is not None:
+            self._resolving_context.invalidate_current()
 
     def register_runtime_var(self, name: str, module: str | None = None):
         self._runtime_var_registry[name] = RegisteredVar(module=module, var_name=name)
@@ -300,9 +337,8 @@ class PlanContext:
     def build_context(self, extra_vars: dict | None = None) -> ResolvingContext:
         ctx = self._get_resolving_context()
         if extra_vars:
-            raw = {**ctx._raw, **extra_vars}
             return ResolvingContext(
-                raw_vars=raw,
+                raw_vars=OverlayDict(ctx._raw, extra_vars),
                 jinja_env=self.jinja_env,
                 runtime_var_registry=self._runtime_var_registry,
                 safe_lookup_names=self.safe_lookup_names,
