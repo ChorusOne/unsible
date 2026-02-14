@@ -255,19 +255,23 @@ def load_role_group_defaults(
     if not role_base:
         return {}
 
-    defaults_dir = os.path.join(role_base, role_name, "defaults")
-    if not os.path.isdir(defaults_dir):
+    defaults_path = Path(role_base, role_name, "defaults")
+    if not defaults_path.is_dir():
         return {}
+
+    existing: dict[str, Path] = {}
+    for p in defaults_path.glob("*.yml"):
+        existing[p.stem] = p
+    for p in defaults_path.glob("*.yaml"):
+        existing.setdefault(p.stem, p)
 
     merged: dict = {}
     for group_name in group_names:
-        for ext in ("yml", "yaml"):
-            path = os.path.join(defaults_dir, f"{group_name}.{ext}")
-            if os.path.exists(path):
-                data = load_yaml_vars_file(path)
-                if data:
-                    merged = _merge_vars(merged, data, hash_behaviour)
-                break
+        path = existing.get(group_name)
+        if path:
+            data = load_yaml_vars_file(str(path))
+            if data:
+                merged = _merge_vars(merged, data, hash_behaviour)
 
     return merged
 
