@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeAlias, TypeVar, cast
 
 from jinja2 import Environment, meta, nodes
+from jinja2.runtime import Context
 from jinja2.utils import consume
 
 from unsible import builtin_rules
@@ -56,11 +57,19 @@ def _parse_template(template: str):
     return JINJA_ENV.parse(template)
 
 
+@functools.cache
+def _get_root_func(env: Environment, code: Any) -> Any:
+    # This is Template.from_code + _from_namespace
+    # but "statically evaluated" for our 'shared template' use-case
+    ns: dict[str, Any] = {"environment": env, "__file__": code.co_filename}
+    exec(code, ns)
+    return ns["root"]
+
+
 def _eval_compiled_expression(env: Environment, code: Any, context: Mapping[str, Any]) -> Any:
-    template = env.template_class.from_code(env, code, env.globals, None)
-    # TODO: avoid this new ctx?
-    ctx = template.new_context(cast(dict[str, Any], context), shared=True)
-    consume(template.root_render_func(ctx))
+    root = _get_root_func(env, code)
+    ctx = Context(env, cast(dict[str, Any], context), None, {}, globals=env.globals)
+    consume(root(ctx))
     return ctx.vars["result"]
 
 
@@ -72,10 +81,9 @@ def _render_template(env: Environment, template_str: str, context: Mapping[str, 
 
 
 def _render_compiled_template(env: Environment, code: Any, context: Mapping[str, Any]) -> str:
-    template = env.template_class.from_code(env, code, env.globals, None)
-    # TODO: avoid this new ctx?
-    ctx = template.new_context(cast(dict[str, Any], context), shared=True)
-    return env.concat(template.root_render_func(ctx))
+    root = _get_root_func(env, code)
+    ctx = Context(env, cast(dict[str, Any], context), None, {}, globals=env.globals)
+    return env.concat(root(ctx))
 
 
 def _eval_node(expr_node: nodes.Expr, env: Environment, context: Mapping[str, Any]) -> Any:
