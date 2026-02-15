@@ -251,31 +251,37 @@ def load_role_defaults(
 def load_role_group_defaults(
     role_name: str, playbook_dir: str, group_names: list[str], hash_behaviour: HashBehaviour
 ) -> dict:
-    role_base = find_role_base(playbook_dir)
-    if not role_base:
+    existing = _load_role_group_defaults_index(role_name, playbook_dir)
+    if not existing:
         return {}
-
-    defaults_path = Path(role_base, role_name, "defaults")
-    # TODO isdir loop
-    if not defaults_path.is_dir():
-        return {}
-
-    # TODO looped
-    existing: dict[str, Path] = {}
-    for p in defaults_path.glob("*.yml"):
-        existing[p.stem] = p
-    for p in defaults_path.glob("*.yaml"):
-        existing.setdefault(p.stem, p)
 
     merged: dict = {}
     for group_name in group_names:
         path = existing.get(group_name)
         if path:
-            data = load_yaml_vars_file(str(path))
+            data = load_yaml_vars_file(path)
             if data:
                 merged = _merge_vars(merged, data, hash_behaviour)
 
     return merged
+
+
+@functools.cache
+def _load_role_group_defaults_index(role_name: str, playbook_dir: str) -> dict[str, Path]:
+    role_base = find_role_base(playbook_dir)
+    if not role_base:
+        return {}
+
+    defaults_path = Path(role_base, role_name, "defaults")
+    if not defaults_path.is_dir():
+        return {}
+
+    existing: dict[str, Path] = {}
+    for p in defaults_path.glob("*.yml"):
+        existing[p.stem] = p
+    for p in defaults_path.glob("*.yaml"):
+        existing.setdefault(p.stem, p)
+    return existing
 
 
 def load_role_vars(role_name: str, playbook_dir: str = ".") -> dict:
