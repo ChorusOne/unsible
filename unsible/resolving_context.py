@@ -63,6 +63,17 @@ class ResolvingContext(Mapping[str, Any]):
     def invalidate_current(self) -> None:
         self._cache_stack[-1].clear()
 
+    def resolve_for_validation(self, key: str) -> Any:
+        if key not in self._raw:
+            raise KeyError(key)
+        raw = self._raw[key]
+        # Dict/list values are always concrete — skip _resolve_nested.
+        # Validation only needs to know Unresolved vs RuntimeTemplate vs concrete,
+        # and dict/list can never be Unresolved or RuntimeTemplate.
+        if isinstance(raw, (dict, list)):
+            return raw
+        return self[key]
+
     def _resolve(self, key: str, value: Any) -> Any:
         if isinstance(value, RuntimeTemplate):
             return value

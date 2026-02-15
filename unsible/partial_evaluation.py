@@ -2,7 +2,7 @@ import functools
 import traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Generic, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
 from jinja2 import Environment, meta, nodes
 from jinja2.runtime import Context
@@ -18,6 +18,9 @@ from unsible.lib import (
 from unsible.marked_yaml import MarkedDict, MarkedInt, MarkedStr
 from unsible.modules import MODULE_RETURN_TYPES
 from unsible.rule import Rule
+
+if TYPE_CHECKING:
+    from unsible.plan_context import ResolvingContext
 
 T = TypeVar("T")
 RawT = TypeVar("RawT", bound="MarkedDict | list")
@@ -440,7 +443,7 @@ class InvalidFieldDiagnostic(RawDiagnostic):
 
 def _validate_template_vars(
     analysis: TemplateAnalysis,
-    context: Mapping[str, Any],
+    context: "ResolvingContext",
     known_vars: frozenset[str],
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
@@ -459,7 +462,7 @@ def _validate_template_vars(
     has_runtime_dep = False
     for var in required_vars:
         if var in context:
-            resolved = context[var]
+            resolved = context.resolve_for_validation(var)
             if isinstance(resolved, Unresolved):
                 unresolved.append(resolved)
             elif isinstance(resolved, RuntimeTemplate):
@@ -536,7 +539,7 @@ class AnalyzedValue:
     def validate_only(
         self,
         available_vars: frozenset[str],
-        context: Mapping[str, Any],
+        context: "ResolvingContext",
         evaluate_branches: bool,
     ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
         if not self.analysis.has_templates:
@@ -548,7 +551,7 @@ class AnalyzedValue:
     def evaluate(
         self,
         jinja_env: Environment,
-        jinja_context: Mapping[str, Any],
+        jinja_context: "ResolvingContext",
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
@@ -616,7 +619,7 @@ class AnalyzedCondition:
     def evaluate(
         self,
         jinja_env: Environment,
-        jinja_context: Mapping[str, Any],
+        jinja_context: "ResolvingContext",
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
@@ -747,7 +750,7 @@ def _evaluate_leaves(
     raw: MarkedDict | list,
     leaves: dict[tuple[str | int, ...], AnalyzedLeaf],
     jinja_env: Environment,
-    jinja_context: Mapping[str, Any],
+    jinja_context: "ResolvingContext",
     runtime_var_names: frozenset[str],
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
@@ -824,7 +827,7 @@ class AnalyzedStructure(Generic[RawT]):
     def evaluate(
         self,
         jinja_env: Environment,
-        jinja_context: Mapping[str, Any],
+        jinja_context: "ResolvingContext",
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
@@ -1298,7 +1301,7 @@ class PartialEvaluator:
     def evaluate_template(
         self,
         value: TemplateInput | AnalyzedModuleArgs,
-        jinja_context: Mapping[str, Any],
+        jinja_context: "ResolvingContext",
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
@@ -1331,7 +1334,7 @@ class PartialEvaluator:
     def evaluate_condition(
         self,
         when_clause: "AnalyzedCondition | bool | list[AnalyzedCondition]",
-        jinja_context: Mapping[str, Any],
+        jinja_context: "ResolvingContext",
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
