@@ -76,3 +76,9 @@ UNKNOWN_HANDLER = Rule(
     severity=Severity.ERROR,
     description="Notified handler name does not match any defined handler or listen topic",
 )
+
+UNUSED_REGISTERED_VAR = Rule(
+    id="unused-registered-var",
+    severity=Severity.WARNING,
+    description="Registered variable is never referenced",
+)

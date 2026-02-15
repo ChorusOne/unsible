@@ -256,9 +256,11 @@ def load_role_group_defaults(
         return {}
 
     defaults_path = Path(role_base, role_name, "defaults")
+    # TODO isdir loop
     if not defaults_path.is_dir():
         return {}
 
+    # TODO looped
     existing: dict[str, Path] = {}
     for p in defaults_path.glob("*.yml"):
         existing[p.stem] = p

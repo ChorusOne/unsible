@@ -1,5 +1,6 @@
 import functools
 import os
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -7,13 +8,19 @@ from unsible import builtin_rules
 from unsible.errors import Diagnostic, FileNote
 from unsible.lints import LintFn
 from unsible.marked_yaml import MarkedDict, load_yaml_file
-from unsible.partial_evaluation import AnalyzedValue
+from unsible.partial_evaluation import (
+    AnalyzedCondition,
+    AnalyzedStructure,
+    AnalyzedValue,
+    TemplateListLoop,
+)
 from unsible.play import find_role_base
 from unsible.task_def import (
     BlockTaskDef,
     HandlerTaskDef,
     IncludeRoleDef,
     IncludeTasksDef,
+    ModuleTaskDef,
     StaticTemplateSource,
     TaskDef,
     TemplateTaskDef,
@@ -131,6 +138,117 @@ def _check_notify(task_def: TaskDef, handler_index: _HandlerIndex) -> list[Diagn
     return diagnostics
 
 
+Analyzed = AnalyzedValue | AnalyzedCondition
+
+
+def _iter_task_analyzed(task_def: TaskDef) -> Iterator[Analyzed]:
+    when = task_def.when
+    if isinstance(when, AnalyzedCondition):
+        yield when
+    elif isinstance(when, list):
+        for c in when:
+            if isinstance(c, AnalyzedCondition):
+                yield c
+
+    if isinstance(task_def, ModuleTaskDef):
+        yield from task_def.module_args.leaves.values()
+
+    if isinstance(task_def, TemplateTaskDef) and isinstance(task_def.source, StaticTemplateSource):
+        if task_def.source.template_content is not None:
+            yield task_def.source.template_content
+
+    if isinstance(task_def.loop, TemplateListLoop):
+        for item in task_def.loop.analyzed_items:
+            if isinstance(item, AnalyzedValue):
+                yield item
+
+    for var_value in task_def.vars.values():
+        if isinstance(var_value, (AnalyzedValue, AnalyzedCondition)):
+            yield var_value
+        elif isinstance(var_value, AnalyzedStructure):
+            yield from var_value.leaves.values()
+
+    yield from task_def.notify
+
+    for key in ("failed_when", "changed_when", "until"):
+        raw_expr = task_def._raw_dict.get(key)
+        if raw_expr is not None and isinstance(raw_expr, str):
+            yield AnalyzedCondition.from_string(raw_expr)
+
+
+def _iter_handler_analyzed(handler: HandlerTaskDef) -> Iterator[Analyzed]:
+    yield from handler.module_args.leaves.values()
+
+    if isinstance(handler.loop, TemplateListLoop):
+        for item in handler.loop.analyzed_items:
+            if isinstance(item, AnalyzedValue):
+                yield item
+
+    when = handler._raw_dict.get("when")
+    if when is not None:
+        raw_conditions = when if isinstance(when, list) else [when]
+        for cond in raw_conditions:
+            if isinstance(cond, str):
+                yield AnalyzedCondition.from_string(cond)
+
+
+def _collect_used_vars(analyzed_iter: Iterator[Analyzed], out: set[str]) -> None:
+    for analyzed in analyzed_iter:
+        out.update(analyzed.analysis.all_vars)
+        for access in analyzed.analysis.var_accesses:
+            if access.var_name == "vars" and len(access.fields) == 1:
+                out.add(access.fields[0])
+
+
+def _collect_registered_vars(task_def: TaskDef, out: dict[str, TaskDef]) -> None:
+    if task_def.register:
+        out.setdefault(task_def.register, task_def)
+
+    if isinstance(task_def, ModuleTaskDef) and task_def.module == "set_fact":
+        for key in task_def.module_args.raw:
+            if key != "cacheable" and "{{" not in key:
+                out.setdefault(key, task_def)
+
+
+def _walk_task_defs(
+    task_defs: list[TaskDef],
+    registered: dict[str, TaskDef],
+    used: set[str],
+) -> None:
+    for task_def in task_defs:
+        _collect_registered_vars(task_def, registered)
+        _collect_used_vars(_iter_task_analyzed(task_def), used)
+
+        if isinstance(task_def, BlockTaskDef):
+            _walk_task_defs(task_def.block_tasks, registered, used)
+        elif isinstance(task_def, IncludeTasksDef):
+            _walk_task_defs(task_def.children, registered, used)
+        elif isinstance(task_def, IncludeRoleDef):
+            _walk_task_defs(task_def.children, registered, used)
+            for handler in task_def.handlers:
+                _collect_used_vars(_iter_handler_analyzed(handler), used)
+
+
+def _check_unused_registered_vars(task_defs: list[TaskDef], handlers: list[HandlerTaskDef]) -> list[Diagnostic]:
+    registered: dict[str, TaskDef] = {}
+    used: set[str] = set()
+    _walk_task_defs(task_defs, registered, used)
+    for handler in handlers:
+        _collect_used_vars(_iter_handler_analyzed(handler), used)
+
+    diagnostics: list[Diagnostic] = []
+    for var_name, source_task in registered.items():
+        if var_name not in used:
+            diagnostics.append(
+                Diagnostic.from_task_def(
+                    f"Registered variable '{var_name}' is never used",
+                    builtin_rules.UNUSED_REGISTERED_VAR,
+                    source_task,
+                )
+            )
+    return diagnostics
+
+
 class PlayResolver:
     def __init__(self, playbook_dir: str, play_handlers: list[HandlerTaskDef], lints: list[LintFn]):
         self.playbook_dir = playbook_dir
@@ -144,7 +262,8 @@ class PlayResolver:
             handler_diags.extend(handler_index.register(h))
 
         resolved, walk_diags = self._walk(task_defs, role, handler_index)
-        return resolved, handler_diags + walk_diags
+        unused_diags = _check_unused_registered_vars(resolved, self._play_handlers)
+        return resolved, handler_diags + walk_diags + unused_diags
 
     def _walk(
         self,
