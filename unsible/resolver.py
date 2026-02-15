@@ -5,7 +5,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from unsible import builtin_rules
-from unsible.errors import Diagnostic, FileNote
+from unsible.errors import Diagnostic, FileNote, Label
+from unsible.fancy import find_module_key
 from unsible.lints import LintFn
 from unsible.marked_yaml import MarkedDict, load_yaml_file
 from unsible.partial_evaluation import (
@@ -229,6 +230,32 @@ def _walk_task_defs(
                 _collect_used_vars(_iter_handler_analyzed(handler), used)
 
 
+def _build_unused_var_labels(var_name: str, source_task: TaskDef) -> tuple[Label, ...]:
+    if source_task.register == var_name:
+        pos = find_module_key(source_task._raw_dict, "register")
+    elif isinstance(source_task, ModuleTaskDef) and source_task.module == "set_fact":
+        raw = source_task.module_args.raw
+        if not isinstance(raw, dict):
+            return ()
+        pos = find_module_key(raw, var_name)
+    else:
+        return ()
+
+    if pos is None:
+        return ()
+
+    line, col, end_col = pos
+    labels: list[Label] = [Label(line=line, col=col, end_col=end_col, text="delete this")]
+
+    if isinstance(source_task, (ModuleTaskDef, TemplateTaskDef)):
+        mk = find_module_key(source_task._raw_dict, source_task.module_key)
+        if mk is not None:
+            m_line, m_col, m_end_col = mk
+            labels.append(Label(line=m_line, col=m_col, end_col=m_end_col, text="in this task", primary=False))
+
+    return tuple(labels)
+
+
 def _check_unused_registered_vars(task_defs: list[TaskDef], handlers: list[HandlerTaskDef]) -> list[Diagnostic]:
     registered: dict[str, TaskDef] = {}
     used: set[str] = set()
@@ -239,11 +266,13 @@ def _check_unused_registered_vars(task_defs: list[TaskDef], handlers: list[Handl
     diagnostics: list[Diagnostic] = []
     for var_name, source_task in registered.items():
         if var_name not in used:
+            labels = _build_unused_var_labels(var_name, source_task)
             diagnostics.append(
                 Diagnostic.from_task_def(
                     f"Registered variable '{var_name}' is never used",
                     builtin_rules.UNUSED_REGISTERED_VAR,
                     source_task,
+                    labels=labels,
                 )
             )
     return diagnostics

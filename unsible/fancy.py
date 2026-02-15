@@ -222,7 +222,6 @@ def format_fancy(item: Diagnostic) -> str:
     header = f"{level}[{item.rule.id}]"
     labels = item.labels
     insertions = item.insertions
-
     has_annotations = labels or insertions
 
     c = _ANSI
@@ -282,7 +281,7 @@ def format_fancy(item: Diagnostic) -> str:
 
 def find_module_key(raw_dict: "MarkedDict", module_key: str) -> tuple[int, int, int] | None:
     for key in raw_dict.keys():
-        if str(key) == module_key and key.mark is not None:
+        if str(key) == module_key:
             return key.mark.line, key.mark.column, key.end_mark.column
     return None
 
@@ -291,7 +290,7 @@ def find_last_param_line(raw_args: dict) -> tuple[int, int] | None:
     max_line = -1
     col = 0
     for key in raw_args.keys():
-        if key.mark is not None and key.mark.line > max_line:
+        if key.mark.line > max_line:
             max_line = key.mark.line
             col = key.mark.column
     return (max_line, col) if max_line >= 0 else None
