@@ -401,23 +401,20 @@ class PlanContext:
         if plugin == "file":
             file_path = args[0] if args else kwargs.get("file")
             if file_path:
-                search_paths = []
+                candidates: list[str] = []
                 if self.role:
                     role_base = find_role_base(self.playbook_dir)
                     if role_base:
-                        search_paths.append(role_base / self.role / "files" / file_path)
+                        candidates.append(os.path.join(role_base, self.role, "files", file_path))
+                candidates.append(os.path.join(self.playbook_dir, "files", file_path))
+                candidates.append(os.path.join(self.playbook_dir, file_path))
+                candidates.append(os.path.expanduser(file_path))
 
-                search_paths.extend(
-                    [
-                        Path(self.playbook_dir) / "files" / file_path,
-                        Path(self.playbook_dir) / file_path,
-                        Path(file_path).expanduser(),
-                    ]
-                )
-                if first_file := _first_existing_file(tuple(search_paths)):
-                    return first_file.read_text().strip()
+                for c in candidates:
+                    if os.path.exists(c):
+                        return Path(c).read_text().strip()
 
-                raise FileNotFoundError(f"Could not find file '{file_path}' in lookup paths {search_paths}")
+                raise FileNotFoundError(f"Could not find file '{file_path}' in lookup paths {candidates}")
 
         if plugin == "template":
             template_path = args[0] if args else kwargs.get("template")
@@ -438,11 +435,10 @@ class PlanContext:
                 if self.role:
                     role_base = find_role_base(self.playbook_dir)
                     if role_base:
-                        role_path = role_base / self.role / file_path
-                        if role_path.exists():
+                        if os.path.exists(os.path.join(role_base, self.role, file_path)):
                             return True
 
-                return (Path(self.playbook_dir) / file_path).exists()
+                return os.path.exists(os.path.join(self.playbook_dir, file_path))
             return False
 
         lookup_instance = self._load_lookup_plugin(plugin)
@@ -459,35 +455,25 @@ class PlanContext:
 
 
 @functools.cache
-def _resolve_vars_path(src: str, playbook_dir: str, role: str | None) -> Path | None:
-    p = Path(src)
-    if p.is_absolute():
-        return p if p.exists() else None
-
-    search_paths = []
-
+def _vars_search_roots(playbook_dir: str, role: str | None) -> tuple[str, ...]:
+    roots: list[str] = []
     if role:
         role_base = find_role_base(playbook_dir)
         if role_base:
-            search_paths.append(role_base / role / "vars" / src)
-
-    search_paths.extend(
-        [
-            Path(playbook_dir) / src,
-            Path(playbook_dir) / "vars" / src,
-        ]
-    )
-
-    for path in search_paths:
-        if path.exists():
-            return path
-
-    return None
+            roots.append(os.path.join(role_base, role, "vars"))
+    roots.append(playbook_dir)
+    roots.append(os.path.join(playbook_dir, "vars"))
+    return tuple(roots)
 
 
 @functools.cache
-def _first_existing_file(search_paths: tuple[Path]) -> Path | None:
-    for path in search_paths:
-        if path.exists():
-            return path
+def _resolve_vars_path(src: str, playbook_dir: str, role: str | None) -> Path | None:
+    if os.path.isabs(src):
+        return Path(src) if os.path.exists(src) else None
+
+    for root in _vars_search_roots(playbook_dir, role):
+        candidate = os.path.join(root, src)
+        if os.path.exists(candidate):
+            return Path(candidate)
+
     return None

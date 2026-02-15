@@ -430,6 +430,7 @@ def load_role_tasks(
     return tasks, abs_found
 
 
+@functools.cache
 def load_role_handlers(role_name: str, playbook_dir: str = ".") -> tuple[list[MarkedDict], str]:
     role_base = find_role_base(playbook_dir)
     if not role_base:
@@ -449,72 +450,67 @@ def load_role_handlers(role_name: str, playbook_dir: str = ".") -> tuple[list[Ma
 
 
 @functools.cache
-def resolve_tasks_path(
-    src: str, playbook_dir: str, role: str | None = None, source_file: str | None = None
-) -> Path | None:
-    p = Path(src)
-    if p.is_absolute():
-        return p if p.exists() else None
-
-    search_paths = []
-
+def _task_search_roots(playbook_dir: str, role: str | None, source_file: str | None) -> tuple[str, ...]:
+    roots: list[str] = []
     if role:
         role_base = find_role_base(playbook_dir)
         if role_base:
-            search_paths.append(Path(role_base) / role / "tasks" / src)
-
+            roots.append(os.path.join(role_base, role, "tasks"))
     if source_file:
-        current_dir = Path(playbook_dir) / Path(source_file).parent
-        search_paths.append(current_dir / src)
+        roots.append(os.path.join(playbook_dir, os.path.dirname(source_file)))
+    roots.append(playbook_dir)
+    roots.append(os.path.join(playbook_dir, "tasks"))
+    roots.append(os.path.join(playbook_dir, "playbooks"))
+    return tuple(roots)
 
-    search_paths.extend(
-        [
-            Path(playbook_dir) / src,
-            Path(playbook_dir) / "tasks" / src,
-            Path(playbook_dir) / "playbooks" / src,
-        ]
-    )
 
-    for path in search_paths:
-        if path.exists():
-            return path
+@functools.cache
+def resolve_tasks_path(
+    src: str, playbook_dir: str, role: str | None = None, source_file: str | None = None
+) -> Path | None:
+    if os.path.isabs(src):
+        return Path(src) if os.path.exists(src) else None
+
+    for root in _task_search_roots(playbook_dir, role, source_file):
+        candidate = os.path.join(root, src)
+        if os.path.exists(candidate):
+            return Path(candidate)
 
     return None
+
+
+@functools.cache
+def _template_search_roots(
+    playbook_dir: str, role: str | None, source_file: str | None
+) -> tuple[tuple[str, bool], ...]:
+    roots: list[tuple[str, bool]] = []
+    if role:
+        role_base = find_role_base(playbook_dir)
+        if role_base:
+            roots.append((os.path.join(role_base, role, "templates"), True))
+            roots.append((os.path.join(role_base, role), True))
+    if source_file:
+        source_dir = os.path.join(playbook_dir, os.path.dirname(source_file))
+        roots.append((os.path.join(source_dir, "templates"), False))
+        roots.append((source_dir, False))
+    roots.append((os.path.join(playbook_dir, "templates"), True))
+    roots.append((playbook_dir, True))
+    roots.append((playbook_dir, False))
+    return tuple(roots)
 
 
 @functools.cache
 def resolve_template_path(
     src: str, playbook_dir: str, role: str | None = None, source_file: str | None = None
 ) -> Path | None:
-    p = Path(src)
-    if p.is_absolute():
-        return p if p.exists() else None
+    if os.path.isabs(src):
+        return Path(src) if os.path.exists(src) else None
 
-    search_paths = []
-    src_without_templates_prefix = src.removeprefix("templates/")
-
-    if role:
-        role_base = find_role_base(playbook_dir)
-        if role_base:
-            search_paths.append(Path(role_base) / role / "templates" / src_without_templates_prefix)
-            search_paths.append(Path(role_base) / role / src_without_templates_prefix)
-
-    if source_file:
-        current_dir = Path(playbook_dir) / Path(source_file).parent
-        search_paths.append(current_dir / "templates" / src)
-        search_paths.append(current_dir / src)
-
-    search_paths.extend(
-        [
-            Path(playbook_dir) / "templates" / src_without_templates_prefix,
-            Path(playbook_dir) / src_without_templates_prefix,
-            Path(playbook_dir) / src,
-        ]
-    )
-
-    for path in search_paths:
-        if path.exists():
-            return path
+    stripped = src.removeprefix("templates/")
+    for root, use_stripped in _template_search_roots(playbook_dir, role, source_file):
+        candidate = os.path.join(root, stripped if use_stripped else src)
+        if os.path.exists(candidate):
+            return Path(candidate)
 
     return None
 
