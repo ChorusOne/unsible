@@ -449,10 +449,17 @@ def match_host_pattern(pattern: str | list[str], inventory: Inventory) -> set[st
 
 
 def get_merged_host_vars(
-    inventory: Inventory, hostname: str, extra_vars: dict[str, Any] | None = None, playbook_dir: str | None = None
+    inventory: Inventory,
+    hostname: str,
+    role_defaults: dict[str, Any] | None = None,
+    play_vars: dict[str, Any] | None = None,
+    playbook_dir: str | None = None,
 ) -> dict[str, Any]:
     hb = inventory.hash_behaviour
     merged_vars: dict[str, Any] = {}
+
+    if role_defaults:
+        merged_vars = _merge_vars(merged_vars, role_defaults, hb)
 
     if "all" in inventory.group_vars:
         merged_vars = _merge_vars(merged_vars, inventory.group_vars["all"], hb)
@@ -474,8 +481,8 @@ def get_merged_host_vars(
                 if playbook_group_vars:
                     merged_vars = _merge_vars(merged_vars, playbook_group_vars, hb)
 
-    if extra_vars:
-        merged_vars = _merge_vars(merged_vars, extra_vars, hb)
+    if play_vars:
+        merged_vars = _merge_vars(merged_vars, play_vars, hb)
 
     if hostname in inventory.host_vars:
         merged_vars = _merge_vars(merged_vars, inventory.host_vars[hostname], hb)

@@ -101,7 +101,7 @@ def prepare_play(play: ParsedPlay, inv: Inventory, extra_vars: dict = {}) -> Pre
     host_vars = {}
     hb = inv.hash_behaviour
     for host in play_hosts:
-        per_host_play_vars = play.play.vars
+        per_host_defaults = play.play.role_defaults
 
         if play.play.roles:
             host_groups = [g for g in get_host_groups(inv, host) if g != "all"]
@@ -113,9 +113,14 @@ def prepare_play(play: ParsedPlay, inv: Inventory, extra_vars: dict = {}) -> Pre
 
                 if group_defaults:
                     per_host_defaults = _merge_vars(play.play.role_defaults, group_defaults, hb)
-                    per_host_play_vars = _merge_vars(per_host_defaults, play.play.vars_over_defaults, hb)
 
-        host_vars[host] = get_merged_host_vars(inv, host, per_host_play_vars, play.playbook_dir)
+        host_vars[host] = get_merged_host_vars(
+            inv,
+            host,
+            role_defaults=per_host_defaults,
+            play_vars=play.play.vars_over_defaults,
+            playbook_dir=play.playbook_dir,
+        )
 
     combined_group_vars = {**inv.group_vars.get("all", {}), **play.play.vars}
 

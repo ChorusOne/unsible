@@ -694,3 +694,31 @@ def test_hash_behaviour_merge_multiple_files_in_group_dir(tmp_path):
     merged = get_merged_host_vars(inv, "web1")
 
     assert merged["config"] == {"a": 1, "b": 99, "c": 3}
+
+
+def test_role_defaults_do_not_override_group_vars(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[skale]\nnode1\n")
+
+    group_vars_dir = tmp_path / "group_vars"
+    group_vars_dir.mkdir()
+    (group_vars_dir / "skale.yml").write_text("docker_ce_version: '5:28.5.2'\n")
+
+    inv = load_inventory_with_limit(str(tmp_path))
+    role_defaults = {"docker_ce_version": ""}
+    merged = get_merged_host_vars(inv, "node1", role_defaults=role_defaults, playbook_dir=str(tmp_path))
+
+    assert merged["docker_ce_version"] == "5:28.5.2"
+
+
+def test_play_vars_override_group_vars(tmp_path):
+    (tmp_path / "hosts.ini").write_text("[skale]\nnode1\n")
+
+    group_vars_dir = tmp_path / "group_vars"
+    group_vars_dir.mkdir()
+    (group_vars_dir / "skale.yml").write_text("my_var: from_group\n")
+
+    inv = load_inventory_with_limit(str(tmp_path))
+    play_vars = {"my_var": "from_play"}
+    merged = get_merged_host_vars(inv, "node1", play_vars=play_vars, playbook_dir=str(tmp_path))
+
+    assert merged["my_var"] == "from_play"
