@@ -445,21 +445,27 @@ def _validate_template_vars(
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
     undefined_msg: str = "Undefined variables",
-) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
+) -> tuple[list[RawDiagnostic], RawDiagnostic | None, bool]:
     optional_vars, undefined_vars = _find_undefined_vars(analysis, context, known_vars, evaluate_branches)
 
     if undefined_vars:
         fvars = frozenset(undefined_vars)
         msg = f"{undefined_msg}: {sorted(undefined_vars)}"
-        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
+        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars), False
 
     required_vars = analysis.all_vars - optional_vars
     unresolved: list[Unresolved] = []
+    resolved_vars: dict[str, Any] = {}
+    has_runtime_dep = False
     for var in required_vars:
         if var in context:
             resolved = context[var]
             if isinstance(resolved, Unresolved):
                 unresolved.append(resolved)
+            elif isinstance(resolved, RuntimeTemplate):
+                has_runtime_dep = True
+            else:
+                resolved_vars[var] = resolved
     if unresolved:
         all_direct = frozenset(u.var for u in unresolved)
         all_undefined = frozenset().union(*(u.all_undefined() for u in unresolved))
@@ -469,9 +475,10 @@ def _validate_template_vars(
         var_list = ", ".join(f"'{v}'" for v in sorted(all_direct))
         undef_list = ", ".join(f"'{v}'" for v in sorted(all_undefined))
         msg = f"Could not resolve {var_list}: {undef_list} undefined"
-        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, all_direct, tuple(notes))
+        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, all_direct, tuple(notes)), False
 
-    return _validate_accesses(analysis, optional_vars, context, runtime_var_registry)
+    warnings, error = _validate_accesses(analysis, optional_vars, context, runtime_var_registry, resolved_vars)
+    return warnings, error, has_runtime_dep
 
 
 def _validate_accesses(
@@ -479,6 +486,7 @@ def _validate_accesses(
     optional_vars: frozenset[str],
     context: Mapping[str, Any],
     runtime_var_registry: dict[str, RegisteredVar],
+    resolved_vars: dict[str, Any],
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
     warnings: list[RawDiagnostic] = []
     unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
@@ -492,10 +500,8 @@ def _validate_accesses(
             reg_var = runtime_var_registry[access.var_name]
             field_warnings, error = _validate_field_access(reg_var, access.positions)
             warnings.extend(field_warnings)
-        elif access.var_name in context:
-            val = context[access.var_name]
-            if not isinstance(val, RuntimeTemplate):
-                error = _validate_static_field_access(access.positions, context)
+        elif access.var_name in resolved_vars:
+            error = _validate_static_field_access(access.positions, resolved_vars[access.var_name])
 
         if error:
             if unreachable is None:
@@ -536,7 +542,8 @@ class AnalyzedValue:
         if not self.analysis.has_templates:
             return [], None
 
-        return _validate_template_vars(self.analysis, context, available_vars, {}, evaluate_branches)
+        warnings, error, _ = _validate_template_vars(self.analysis, context, available_vars, {}, evaluate_branches)
+        return warnings, error
 
     def evaluate(
         self,
@@ -552,27 +559,19 @@ class AnalyzedValue:
         if not self.analysis.has_templates:
             return Static(self.raw), warnings, None
 
-        val_warnings, val_error = _validate_template_vars(
+        val_warnings, val_error, has_runtime_dep = _validate_template_vars(
             self.analysis, jinja_context, runtime_var_names, runtime_var_registry, evaluate_branches
         )
         warnings.extend(val_warnings)
         if val_error:
             return Static(None), warnings, val_error
 
-        if self.analysis.uses_runtime_vars(runtime_var_names):
+        if (
+            has_runtime_dep
+            or self.analysis.uses_runtime_vars(runtime_var_names)
+            or self.analysis.uses_runtime_lookups(safe_lookup_names)
+        ):
             return RuntimeTemplate(raw=self.raw), warnings, None
-
-        if self.analysis.uses_runtime_lookups(safe_lookup_names):
-            return RuntimeTemplate(raw=self.raw), warnings, None
-
-        for var in self.analysis.all_vars:
-            if var in jinja_context:
-                try:
-                    val = jinja_context[var]
-                except (KeyError, ValueError):
-                    continue
-                if isinstance(val, RuntimeTemplate):
-                    return RuntimeTemplate(raw=self.raw), warnings, None
 
         if self.compiled_expression is not None:
             try:
@@ -627,7 +626,7 @@ class AnalyzedCondition:
 
         assert self.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
 
-        val_warnings, val_error = _validate_template_vars(
+        val_warnings, val_error, has_runtime_dep = _validate_template_vars(
             self.analysis,
             jinja_context,
             runtime_var_names,
@@ -639,22 +638,13 @@ class AnalyzedCondition:
         if val_error:
             return Static(None), warnings, val_error
 
-        has_runtime_vars = self.analysis.uses_runtime_vars(runtime_var_names)
-        has_runtime_lookups = self.analysis.uses_runtime_lookups(safe_lookup_names)
+        is_runtime = (
+            has_runtime_dep
+            or self.analysis.uses_runtime_vars(runtime_var_names)
+            or self.analysis.uses_runtime_lookups(safe_lookup_names)
+        )
 
-        has_transitive_runtime = False
-        if not has_runtime_vars and not has_runtime_lookups:
-            for var in self.analysis.all_vars:
-                if var in jinja_context:
-                    try:
-                        val = jinja_context[var]
-                    except (KeyError, ValueError):
-                        continue
-                    if isinstance(val, RuntimeTemplate):
-                        has_transitive_runtime = True
-                        break
-
-        if not has_runtime_vars and not has_runtime_lookups and not has_transitive_runtime:
+        if not is_runtime:
             compiled_expr = self.compiled_expression
             assert compiled_expr is not None, f"Failed to compile expression: {self.raw}"
             try:
@@ -983,19 +973,16 @@ _LIST_METHODS = frozenset(
 
 
 def _validate_static_field_access(
-    positions: tuple[SourcePosition, ...], context: Mapping[str, Any]
+    positions: tuple[SourcePosition, ...], root_value: Any
 ) -> InvalidFieldDiagnostic | None:
     if len(positions) < 2:
         return None
 
-    var_name = positions[0].name
-    current = context.get(var_name)
-    if current is None:
-        return None
-    if var_name in ("hostvars",):
+    if positions[0].name == "hostvars":
         return None
 
-    if not isinstance(current, (dict, list)):
+    current = root_value
+    if current is None or not isinstance(current, (dict, list)):
         return None
 
     for i, pos in enumerate(positions[1:]):
