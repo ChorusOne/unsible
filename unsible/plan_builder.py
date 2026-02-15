@@ -235,7 +235,16 @@ class PlanBuilder:
                 return vars_result
             evaluated_vars = {**first_found_vars, **vars_result.value}
 
-        with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file, vars=evaluated_vars):
+        needs_scope = (
+            evaluated_vars
+            or (task_def.role is not None and task_def.role != self.ctx.role)
+            or task_def.source_file != self.ctx.source_file
+        )
+        with (
+            self.ctx.scoped(role=task_def.role, source_file=task_def.source_file, vars=evaluated_vars)
+            if needs_scope
+            else nullcontext()
+        ):
             analyzed_when = task_def.when
 
             if has_loop:
@@ -486,7 +495,7 @@ class PlanBuilder:
             else:
                 evaluated_task_vars = {}
 
-            with self.ctx.scoped(vars=evaluated_task_vars):
+            with self.ctx.scoped(vars=evaluated_task_vars) if evaluated_task_vars else nullcontext():
                 loop_result = self._evaluate_template(loop_analyzed, task_def)
                 if isinstance(loop_result, Err):
                     return loop_result
