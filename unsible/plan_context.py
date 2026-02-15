@@ -1,3 +1,4 @@
+import functools
 import os
 import sys
 from collections.abc import Iterator, Mapping
@@ -307,29 +308,7 @@ class PlanContext:
         return _resolve_template_path(src, self.playbook_dir, self.role, self.source_file)
 
     def resolve_vars_path(self, src: str) -> Path | None:
-        p = Path(src)
-        if p.is_absolute():
-            return p if p.exists() else None
-
-        search_paths = []
-
-        if self.role:
-            role_base = find_role_base(self.playbook_dir)
-            if role_base:
-                search_paths.append(role_base / self.role / "vars" / src)
-
-        search_paths.extend(
-            [
-                Path(self.playbook_dir) / src,
-                Path(self.playbook_dir) / "vars" / src,
-            ]
-        )
-
-        for path in search_paths:
-            if path.exists():
-                return path
-
-        return None
+        return _resolve_vars_path(src, self.playbook_dir, self.role)
 
     def resolve_tasks_path(self, src: str) -> Path | None:
         return _resolve_tasks_path(src, self.playbook_dir, self.role, self.source_file)
@@ -423,7 +402,6 @@ class PlanContext:
             file_path = args[0] if args else kwargs.get("file")
             if file_path:
                 search_paths = []
-
                 if self.role:
                     role_base = find_role_base(self.playbook_dir)
                     if role_base:
@@ -436,10 +414,8 @@ class PlanContext:
                         Path(file_path).expanduser(),
                     ]
                 )
-
-                for path in search_paths:
-                    if path.exists():
-                        return path.read_text().strip()
+                if first_file := _first_existing_file(tuple(search_paths)):
+                    return first_file.read_text().strip()
 
                 raise FileNotFoundError(f"Could not find file '{file_path}' in lookup paths {search_paths}")
 
@@ -480,3 +456,38 @@ class PlanContext:
             self.current_task_def,
         )
         return None
+
+
+@functools.cache
+def _resolve_vars_path(src: str, playbook_dir: str, role: str | None) -> Path | None:
+    p = Path(src)
+    if p.is_absolute():
+        return p if p.exists() else None
+
+    search_paths = []
+
+    if role:
+        role_base = find_role_base(playbook_dir)
+        if role_base:
+            search_paths.append(role_base / role / "vars" / src)
+
+    search_paths.extend(
+        [
+            Path(playbook_dir) / src,
+            Path(playbook_dir) / "vars" / src,
+        ]
+    )
+
+    for path in search_paths:
+        if path.exists():
+            return path
+
+    return None
+
+
+@functools.cache
+def _first_existing_file(search_paths: tuple[Path]) -> Path | None:
+    for path in search_paths:
+        if path.exists():
+            return path
+    return None
