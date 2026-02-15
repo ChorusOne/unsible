@@ -361,6 +361,7 @@ class PlayResolver:
         return replace(task_def, children=resolved_children, children_source=abs_resolved), child_diags
 
 
+@functools.cache
 def load_role_tasks(
     role_name: str, playbook_dir: str = ".", tasks_from: str | None = None
 ) -> tuple[list[MarkedDict], str]:

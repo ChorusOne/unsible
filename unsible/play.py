@@ -18,6 +18,7 @@ from unsible.task_def import RawTask
 RoleDependency = tuple[str, str | list | None, dict]
 
 
+@functools.cache
 def load_role_meta(role_name: str, playbook_dir: str = ".") -> dict:
     role_base = find_role_base(playbook_dir)
     if not role_base:
@@ -221,6 +222,7 @@ def find_role_base(playbook_dir: str) -> Path | None:
     return None
 
 
+@functools.cache
 def load_role_defaults(
     role_name: str, playbook_dir: str = ".", hash_behaviour: HashBehaviour = HashBehaviour.REPLACE
 ) -> dict:
@@ -284,6 +286,7 @@ def _load_role_group_defaults_index(role_name: str, playbook_dir: str) -> dict[s
     return existing
 
 
+@functools.cache
 def load_role_vars(role_name: str, playbook_dir: str = ".") -> dict:
     role_base = find_role_base(playbook_dir)
     if not role_base:
