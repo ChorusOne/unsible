@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any, Iterator
 
 from jinja2 import Environment
@@ -8,32 +7,10 @@ from unsible.partial_evaluation import (
     AnalyzedValue,
     RegisteredVar,
     RuntimeTemplate,
+    Unresolved,
     _eval_compiled_expression,
-    _find_optional_vars,
     _render_compiled_template,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class Unresolved:
-    var: str
-    template: str
-    missing: frozenset[str] = frozenset()
-    deps: tuple["Unresolved", ...] = ()
-
-    def all_undefined(self) -> frozenset[str]:
-        result = set(self.missing)
-        for dep in self.deps:
-            result.update(dep.all_undefined())
-        return frozenset(result)
-
-    def notes(self) -> list[str]:
-        out: list[str] = [f"'{self.var}' expands to `{self.template}`"]
-        for m in sorted(self.missing):
-            out.append(f"'{m}' is undefined")
-        for dep in self.deps:
-            out.extend(dep.notes())
-        return out
 
 
 class ResolvingContext(Mapping[str, Any]):
@@ -112,8 +89,7 @@ class ResolvingContext(Mapping[str, Any]):
             if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
                 return value
 
-            optional = _find_optional_vars(analyzed.analysis.ast)
-            required = analyzed.analysis.all_vars - optional
+            required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
             missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
             if missing:
                 return Unresolved(var=key, template=value, missing=missing)

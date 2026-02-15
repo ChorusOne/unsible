@@ -25,6 +25,28 @@ RawT = TypeVar("RawT", bound="MarkedDict | list")
 Scalar: TypeAlias = int | bool | float | None
 
 
+@dataclass(frozen=True, slots=True)
+class Unresolved:
+    var: str
+    template: str
+    missing: frozenset[str] = frozenset()
+    deps: tuple["Unresolved", ...] = ()
+
+    def all_undefined(self) -> frozenset[str]:
+        result = set(self.missing)
+        for dep in self.deps:
+            result.update(dep.all_undefined())
+        return frozenset(result)
+
+    def notes(self) -> list[str]:
+        out: list[str] = [f"'{self.var}' expands to `{self.template}`"]
+        for m in sorted(self.missing):
+            out.append(f"'{m}' is undefined")
+        for dep in self.deps:
+            out.extend(dep.notes())
+        return out
+
+
 @functools.cache
 def _undecl(ast):
     return meta.find_undeclared_variables(ast)
@@ -127,19 +149,18 @@ def analyze_template(template: str, is_expression: bool = False) -> "TemplateAna
 
     ast = _parse_template(template)
     undeclared = _undecl(ast)
-    set_vars = _find_set_variables(ast)
-    all_vars = undeclared - set_vars - _ENV_GLOBALS
-    var_accesses = _extract_accesses_from_ast(ast, set_vars)
-
-    lookup_names = _find_lookup_names(ast)
+    info = _analyze_ast(ast)
+    all_vars = undeclared - info.set_vars - _ENV_GLOBALS
 
     return TemplateAnalysis(
         ast=ast,
         all_vars=frozenset(all_vars),
-        set_vars=frozenset(set_vars),
-        var_accesses=var_accesses,
+        set_vars=info.set_vars,
+        var_accesses=info.var_accesses,
         has_templates=True,
-        lookup_names=lookup_names,
+        lookup_names=info.lookup_names,
+        optional_vars=info.optional_vars,
+        has_conditionals=info.has_conditionals,
     )
 
 
@@ -162,21 +183,10 @@ def _get_compiled_expression(template: str, is_expression: bool = False) -> Any:
     return _compile_expr_node(expr_node)
 
 
-@functools.cache
-def _find_set_variables(ast) -> frozenset[str]:
-    set_vars = set()
-    for node in ast.find_all(nodes.Assign):
-        if isinstance(node.target, nodes.Name):
-            set_vars.add(node.target.name)
-    return frozenset(set_vars)
-
-
-@functools.cache
 def _find_lookup_names(ast) -> frozenset[str]:
     names = set()
-    runtime_lookup_fnames = ("lookup", "query", "q")
     for call in ast.find_all(nodes.Call):
-        if isinstance(call.node, nodes.Name) and call.node.name in runtime_lookup_fnames:
+        if isinstance(call.node, nodes.Name) and call.node.name in ("lookup", "query", "q"):
             if call.args and isinstance(call.args[0], nodes.Const) and isinstance(call.args[0].value, str):
                 names.add(call.args[0].value)
     return frozenset(names)
@@ -194,6 +204,32 @@ def _iter_access_nodes(ast):
     for node in ast.find_all(nodes.Getitem):
         if isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str):
             yield node
+
+
+def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple["VarAccess", ...]:
+    accesses: list[VarAccess] = []
+    for node in _iter_access_nodes(ast):
+        if isinstance(node, nodes.Getattr):
+            parts: list[tuple[str, int]] = [(node.attr, node.lineno)]
+        else:
+            parts = [(node.arg.value, node.lineno)]
+        current = node.node
+        while True:
+            if isinstance(current, nodes.Getattr):
+                parts.append((current.attr, current.lineno))
+                current = current.node
+            elif _is_const_str_getitem(current):
+                parts.append((current.arg.value, current.lineno))
+                current = current.node
+            else:
+                break
+        if isinstance(current, nodes.Name):
+            parts.append((current.name, current.lineno))
+            parts.reverse()
+            if parts[0][0] not in set_vars:
+                positions = tuple(SourcePosition(name, lineno) for name, lineno in parts)
+                accesses.append(VarAccess(positions))
+    return tuple(accesses)
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,10 +255,52 @@ class VarAccess:
         return (self.var_name, self.fields)
 
 
-def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[VarAccess, ...]:
-    accesses: list[VarAccess] = []
+@dataclass(frozen=True, slots=True)
+class _AstInfo:
+    set_vars: frozenset[str]
+    var_accesses: tuple[VarAccess, ...]
+    lookup_names: frozenset[str]
+    optional_vars: frozenset[str]
+    has_conditionals: bool
 
-    for node in _iter_access_nodes(ast):
+
+def _analyze_ast(ast) -> _AstInfo:
+    set_vars: set[str] = set()
+    lookup_names: set[str] = set()
+    optional_vars: set[str] = set()
+    has_conditionals = False
+    access_nodes: list = []
+
+    _LOOKUP_FNAMES = ("lookup", "query", "q")
+
+    stack = [ast]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, nodes.Assign):
+            if isinstance(node.target, nodes.Name):
+                set_vars.add(node.target.name)
+        elif isinstance(node, nodes.Call):
+            if isinstance(node.node, nodes.Name) and node.node.name in _LOOKUP_FNAMES:
+                if node.args and isinstance(node.args[0], nodes.Const) and isinstance(node.args[0].value, str):
+                    lookup_names.add(node.args[0].value)
+        elif isinstance(node, nodes.Filter):
+            if node.name == "default":
+                optional_vars.update(_extract_var_names_from_node(node.node))
+        elif isinstance(node, nodes.Test):
+            if node.name == "defined" or node.name == "undefined":
+                optional_vars.update(_extract_var_names_from_node(node.node))
+        elif isinstance(node, (nodes.CondExpr, nodes.If)):
+            has_conditionals = True
+
+        if isinstance(node, nodes.Getattr) or _is_const_str_getitem(node):
+            access_nodes.append(node)
+
+        for child in node.iter_child_nodes():
+            stack.append(child)
+
+    frozen_set_vars = frozenset(set_vars)
+    accesses: list[VarAccess] = []
+    for node in access_nodes:
         if isinstance(node, nodes.Getattr):
             parts: list[tuple[str, int]] = [(node.attr, node.lineno)]
         else:
@@ -240,64 +318,35 @@ def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple[VarAccess
         if isinstance(current, nodes.Name):
             parts.append((current.name, current.lineno))
             parts.reverse()
-
-            if parts[0][0] not in set_vars:
+            if parts[0][0] not in frozen_set_vars:
                 positions = tuple(SourcePosition(name, lineno) for name, lineno in parts)
                 accesses.append(VarAccess(positions))
 
-    return tuple(accesses)
-
-
-@functools.cache
-def _has_conditionals(ast) -> bool:
-    for _ in ast.find_all(nodes.CondExpr):
-        return True
-    for _ in ast.find_all(nodes.If):
-        return True
-    return False
-
-
-@functools.cache
-def _find_optional_vars(ast) -> frozenset[str]:
-    optional: set[str] = set()
-
-    for node in ast.find_all(nodes.Filter):
-        if node.name == "default":
-            var_names = _extract_var_names_from_node(node.node)
-            optional.update(var_names)
-
-    for node in ast.find_all(nodes.Test):
-        if node.name == "defined" or node.name == "undefined":
-            var_names = _extract_var_names_from_node(node.node)
-            optional.update(var_names)
-
-    return frozenset(optional)
-
-
-def _find_all_optional_vars(ast, context: Mapping[str, Any], evaluate_branches: bool) -> frozenset[str]:
-    result = _find_optional_vars(ast)
-    if evaluate_branches and context and _has_conditionals(ast):
-        result = result | _find_optional_vars_if(ast, context)
-    return result
+    return _AstInfo(
+        set_vars=frozen_set_vars,
+        var_accesses=tuple(accesses),
+        lookup_names=frozenset(lookup_names),
+        optional_vars=frozenset(optional_vars),
+        has_conditionals=has_conditionals,
+    )
 
 
 def _find_undefined_vars(
-    ast, all_vars: frozenset[str], context: Mapping[str, Any], known_vars: frozenset[str], evaluate_branches: bool
+    analysis: "TemplateAnalysis", context: Mapping[str, Any], known_vars: frozenset[str], evaluate_branches: bool
 ) -> tuple[frozenset[str], frozenset[str]]:
-    fast_optional = _find_optional_vars(ast)
-    candidate = all_vars - fast_optional - known_vars
+    candidate = analysis.all_vars - analysis.optional_vars - known_vars
     if not candidate:
-        return fast_optional, frozenset()
+        return analysis.optional_vars, frozenset()
 
     undefined = frozenset(v for v in candidate if v not in context)
 
-    if undefined and evaluate_branches:
-        all_optional = _find_all_optional_vars(ast, context, evaluate_branches)
-        candidate = all_vars - all_optional - known_vars
+    if undefined and evaluate_branches and analysis.has_conditionals:
+        all_optional = analysis.optional_vars | _find_optional_vars_if(analysis.ast, context)
+        candidate = analysis.all_vars - all_optional - known_vars
         undefined = frozenset(v for v in candidate if v not in context)
         return all_optional, undefined
 
-    return fast_optional, undefined
+    return analysis.optional_vars, undefined
 
 
 @functools.cache
@@ -324,6 +373,8 @@ class TemplateAnalysis:
     var_accesses: tuple[VarAccess, ...]
     has_templates: bool
     lookup_names: frozenset[str] = frozenset()
+    optional_vars: frozenset[str] = frozenset()
+    has_conditionals: bool = False
 
     def uses_runtime_vars(self, runtime_names: frozenset[str]) -> bool:
         return bool(self.all_vars & runtime_names)
@@ -395,16 +446,12 @@ def _validate_template_vars(
     evaluate_branches: bool,
     undefined_msg: str = "Undefined variables",
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
-    optional_vars, undefined_vars = _find_undefined_vars(
-        analysis.ast, analysis.all_vars, context, known_vars, evaluate_branches
-    )
+    optional_vars, undefined_vars = _find_undefined_vars(analysis, context, known_vars, evaluate_branches)
 
     if undefined_vars:
         fvars = frozenset(undefined_vars)
         msg = f"{undefined_msg}: {sorted(undefined_vars)}"
         return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars)
-
-    from unsible.resolving_context import Unresolved
 
     required_vars = analysis.all_vars - optional_vars
     unresolved: list[Unresolved] = []
@@ -1253,11 +1300,10 @@ class PartialEvaluator:
         if not analysis.has_templates:
             return set()
 
-        fast_optional = _find_optional_vars(analysis.ast)
-        required = set(analysis.all_vars) - fast_optional
+        required = set(analysis.all_vars) - analysis.optional_vars
 
-        if required and self.evaluate_branches:
-            all_optional = _find_all_optional_vars(analysis.ast, context, self.evaluate_branches)
+        if required and self.evaluate_branches and analysis.has_conditionals:
+            all_optional = analysis.optional_vars | _find_optional_vars_if(analysis.ast, context)
             required = set(analysis.all_vars) - all_optional
 
         return required
