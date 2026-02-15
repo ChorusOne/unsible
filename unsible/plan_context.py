@@ -147,7 +147,6 @@ class PlanContext:
             "q": self._make_query_function(),
             "omit": UnsibleOmit(),
         }
-
         self._lookup_plugin_cache: dict[tuple[str, str | None], Any] = {}
 
         initial_vars = {
@@ -179,20 +178,17 @@ class PlanContext:
     def warn(self, message: str, rule: Rule, task_def: "TaskDef"):
         self._warn(message, rule, task_def)
 
-    def _make_raw_overlay(self) -> OverlayDict:
-        raw = OverlayDict(self.static_vars, dict(self._jinja_globals))
-        if "ansible_host" not in raw:
-            raw["ansible_host"] = self.host
-        if "ansible_hostname" not in raw:
-            raw["ansible_hostname"] = self.host
-        if self.role:
-            raw["role_path"] = os.path.join(self.playbook_dir, "roles", self.role)
-        return raw
+    def _raw_overlay(self, static_vars: "dict[str, Any] | OverlayDict", role: str | None) -> OverlayDict:
+        if role:
+            return OverlayDict(
+                static_vars, {**self._jinja_globals, "role_path": os.path.join(self.playbook_dir, "roles", role)}
+            )
+        return OverlayDict(static_vars, self._jinja_globals)
 
     def _get_resolving_context(self) -> ResolvingContext:
         if self._resolving_context is None:
             self._resolving_context = ResolvingContext(
-                raw_vars=self._make_raw_overlay(),
+                raw_vars=self._raw_overlay(self.static_vars, self.role),
                 jinja_env=self.jinja_env,
                 runtime_var_registry=self._runtime_var_registry,
                 safe_lookup_names=self.safe_lookup_names,
@@ -221,14 +217,7 @@ class PlanContext:
         pushed_cache = False
         if context_changed:
             rc = self._get_resolving_context()
-            raw = OverlayDict(new_static, dict(self._jinja_globals))
-            if "ansible_host" not in raw:
-                raw["ansible_host"] = self.host
-            if "ansible_hostname" not in raw:
-                raw["ansible_hostname"] = self.host
-            if effective_role:
-                raw["role_path"] = os.path.join(self.playbook_dir, "roles", effective_role)
-            rc.push_cache(raw)
+            rc.push_cache(self._raw_overlay(new_static, effective_role))
             pushed_cache = True
 
         new_scope = Scope(
@@ -247,7 +236,8 @@ class PlanContext:
         for var_name in scope.runtime_vars:
             self._runtime_var_registry.pop(var_name, None)
         if scope.pushed_cache and self._resolving_context is not None:
-            self._resolving_context.pop_cache(self._make_raw_overlay())
+            parent = self._scope_stack[-1]
+            self._resolving_context.pop_cache(self._raw_overlay(parent.static_vars, parent.role))
 
     @contextmanager
     def scoped(
