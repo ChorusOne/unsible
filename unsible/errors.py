@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Generic, TypeVar
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Generic, Mapping, TypeVar
 
 from unsible.rule import Severity
 
@@ -115,6 +115,7 @@ class Diagnostic:
     labels: tuple[Label, ...] = ()
     insertions: tuple[Insertion, ...] = ()
     notes: tuple[Note, ...] = ()
+    data: Mapping[str, Any] = field(default_factory=dict, compare=False, hash=False)
     host: str | None = None
 
     @property
@@ -130,6 +131,7 @@ class Diagnostic:
         labels: tuple[Label, ...] = (),
         insertions: tuple[Insertion, ...] = (),
         notes: tuple[Note, ...] = (),
+        data: Mapping[str, Any] | None = None,
     ) -> "Diagnostic":
         return cls(
             message=message,
@@ -138,6 +140,7 @@ class Diagnostic:
             labels=labels,
             insertions=insertions,
             notes=notes,
+            data=data or {},
         )
 
 

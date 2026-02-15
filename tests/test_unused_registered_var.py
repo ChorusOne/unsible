@@ -20,6 +20,7 @@ def test_unused_register_warns():
     warnings = _warnings_for_rule(result.value, builtin_rules.UNUSED_REGISTERED_VAR)
     assert len(warnings) == 1
     assert "unused_result" in warnings[0].message
+    assert warnings[0].data["var_name"] == "unused_result"
 
 
 def test_used_register_no_warning():
@@ -60,6 +61,7 @@ def test_unused_set_fact_warns():
     warnings = _warnings_for_rule(result.value, builtin_rules.UNUSED_REGISTERED_VAR)
     assert len(warnings) == 1
     assert "my_unused_fact" in warnings[0].message
+    assert warnings[0].data["var_name"] == "my_unused_fact"
 
 
 def test_used_set_fact_no_warning():

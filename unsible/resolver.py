@@ -273,6 +273,7 @@ def _check_unused_registered_vars(task_defs: list[TaskDef], handlers: list[Handl
                     builtin_rules.UNUSED_REGISTERED_VAR,
                     source_task,
                     labels=labels,
+                    data={"var_name": var_name},
                 )
             )
     return diagnostics
