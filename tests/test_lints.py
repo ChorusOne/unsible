@@ -280,6 +280,22 @@ def test_no_vars_access_no_warn_no_templates(tmp_path):
     assert warnings == []
 
 
+def test_no_vars_access_no_warn_bracket_name_with_dash(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ vars[\"asd-qwe\"] }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert warnings == []
+
+
+def test_no_vars_access_no_warn_bracket_name_with_dot(tmp_path):
+    task_file = tmp_path / "tasks.yml"
+    task_file.write_text("- debug:\n    msg: '{{ vars[\"asd.qwe\"] }}'\n")
+    resolved, _ = _parse_and_resolve(task_file)
+    warnings = check_no_vars_access(resolved[0])
+    assert warnings == []
+
+
 def test_no_vars_access_warns_nested_access(tmp_path):
     task_file = tmp_path / "tasks.yml"
     task_file.write_text("- debug:\n    msg: '{{ vars.config.db_host }}'\n")

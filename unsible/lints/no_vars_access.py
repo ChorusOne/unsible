@@ -24,7 +24,12 @@ RULE = Rule(
 
 
 def _vars_accesses(analysis: TemplateAnalysis) -> list[VarAccess]:
-    return [a for a in analysis.var_accesses if a.var_name == "vars" and a.fields]
+    return [a for a in analysis.var_accesses if a.var_name == "vars" and a.fields and _is_direct_accessible(a)]
+
+
+def _is_direct_accessible(access: VarAccess) -> bool:
+    first_field = access.fields[0]
+    return "-" not in first_field and "." not in first_field
 
 
 def _format_access(access: VarAccess) -> str:
