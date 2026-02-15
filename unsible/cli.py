@@ -17,6 +17,7 @@ from unsible.inventory import HashBehaviour, load_inventory_with_limit
 from unsible.lints import get_active_lints
 from unsible.marked_yaml import load_yaml_file
 from unsible.plan_context import InventoryCache
+from unsible.resolver import check_play_unused_vars
 from unsible.rule import Severity
 from unsible.task_def import BlockTaskDef, IncludeRoleDef, IncludeTasksDef, TaskDef
 from unsible.validation_runner import (
@@ -182,6 +183,8 @@ def cmd_eval(args) -> None:
         if not quiet:
             print(f"  Validating {prepared.task_count} task(s) for {prepared.host_count} host(s)")
 
+        per_host_used: list[frozenset[str]] = []
+        per_host_registered: list[frozenset[str]] = []
         for validation in validate_play(
             prepared,
             dead,
@@ -206,6 +209,8 @@ def cmd_eval(args) -> None:
                     print(formatter(diag))
                     failure_count += 1
                 else:
+                    per_host_used.append(result.value.used_vars)
+                    per_host_registered.append(result.value.registered_vars)
                     for task in result.value.tasks:
                         success_count += 1
                     for w in result.value.warnings:
@@ -217,6 +222,15 @@ def cmd_eval(args) -> None:
                         if w.rule is not builtin_rules.NOT_IMPLEMENTED:
                             warning_count += 1
                             print(formatter(replace(w, host=validation.host)))
+
+        for w in check_play_unused_vars(
+            prepared.parsed_tasks, prepared.play_handlers, per_host_used, per_host_registered
+        ):
+            if w in seen_diagnostics or not config.should_show(w):
+                continue
+            seen_diagnostics.add(w)
+            warning_count += 1
+            print(formatter(w))
 
     if not quiet:
         print(f"\n{'=' * 60}")

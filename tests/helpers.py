@@ -7,7 +7,7 @@ from unsible.plan_context import (
     PlanContext,
     make_jinja_env,
 )
-from unsible.resolver import PlayResolver
+from unsible.resolver import PlayResolver, check_play_unused_vars
 from unsible.task_def import RawTask, parse_raw_tasks
 
 _DUMMY_MARK = Mark("dummy mark", 0, 0, 0, None, 0)
@@ -102,5 +102,9 @@ def build_from_dicts(builder: PlanBuilder, task_dicts: list[dict]) -> Result:
     task_defs, resolver_diagnostics = resolver.resolve(task_defs)
     result = builder.build(task_defs)
     if hasattr(result, "value") and hasattr(result.value, "warnings"):
+        unused_diags = check_play_unused_vars(
+            task_defs, builder.play_handlers, [result.value.used_vars], [result.value.registered_vars]
+        )
+        result.value.warnings.extend(unused_diags)
         result.value.warnings.extend(resolver_diagnostics)
     return result

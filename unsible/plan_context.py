@@ -174,6 +174,7 @@ class PlanContext:
         self._resolving_context: ResolvingContext | None = None
 
         self.current_task_def: TaskDef | None = None
+        self.on_template_loaded: Callable[[str], None] | None = None
 
     def warn(self, message: str, rule: Rule, task_def: "TaskDef"):
         self._warn(message, rule, task_def)
@@ -414,6 +415,8 @@ class PlanContext:
                     raise FileNotFoundError(f"Could not find template '{template_path}'")
 
                 template_content = resolved_path.read_text()
+                if self.on_template_loaded:
+                    self.on_template_loaded(template_content)
                 render_context = self.build_context()
                 return self._render_template_str(template_content, render_context)
             else:

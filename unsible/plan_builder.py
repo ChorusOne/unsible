@@ -33,6 +33,7 @@ from unsible.partial_evaluation import (
     RuntimeTemplate,
     Static,
     StaticLoop,
+    TemplateAnalysis,
     TemplateInput,
     TemplateListLoop,
     UndefinedVarDiagnostic,
@@ -86,6 +87,8 @@ class ExecutionPlan:
     tasks: list[ResolvedTask]
     handlers: list[ResolvedHandler]
     warnings: list["Diagnostic"]
+    used_vars: frozenset[str] = frozenset()
+    registered_vars: frozenset[str] = frozenset()
 
 
 class HandlerRegistry:
@@ -135,6 +138,8 @@ class PlanBuilder:
         self._lints = lints
         self.play_handlers = play_handlers or []
         self.warnings: list[Diagnostic] = []
+        self._used_vars: set[str] = set()
+        self._registered_vars: set[str] = set()
 
         def warn_callback(message: str, rule: Rule, task_def: TaskDef):
             warning = Diagnostic.from_task_def(message, rule, task_def)
@@ -156,6 +161,7 @@ class PlanBuilder:
             jinja_env=jinja_env,
         )
         self.evaluator = PartialEvaluator(self.ctx.jinja_env, evaluate_branches, self.ctx.safe_lookup_names)
+        self.ctx.on_template_loaded = self._on_template_loaded
 
         for handler_def in self.play_handlers:
             self.handler_registry.register(handler_def)
@@ -212,7 +218,15 @@ class PlanBuilder:
                 return handler_result
             resolved_handlers.append(handler_result.value)
 
-        return Ok(ExecutionPlan(tasks=resolved_tasks, handlers=resolved_handlers, warnings=self.warnings))
+        return Ok(
+            ExecutionPlan(
+                tasks=resolved_tasks,
+                handlers=resolved_handlers,
+                warnings=self.warnings,
+                used_vars=frozenset(self._used_vars),
+                registered_vars=frozenset(self._registered_vars),
+            )
+        )
 
     def process_task_def(self, task_def: TaskDef) -> Result[list[ResolvedTask]]:
         self.ctx.current_task_def = task_def
@@ -864,6 +878,12 @@ class PlanBuilder:
     def _finalize_module_task(
         self, module: str, resolved_args: Any, when: bool | RuntimeTemplate | list, task_def: TaskDef
     ) -> Result[list[ResolvedTask]]:
+        for key in ("failed_when", "changed_when", "until"):
+            raw_expr = task_def._raw_dict.get(key)
+            if raw_expr is not None and isinstance(raw_expr, str):
+                analyzed = AnalyzedCondition.from_string(raw_expr)
+                self._track_used_vars_from_analysis(analyzed.analysis)
+
         notify_result = self._resolve_notify(task_def)
         if isinstance(notify_result, Err):
             return notify_result
@@ -883,6 +903,7 @@ class PlanBuilder:
 
         if task_def.register:
             self.ctx.register_runtime_var(task_def.register, module)
+            self._registered_vars.add(task_def.register)
 
         return Ok([task])
 
@@ -931,9 +952,11 @@ class PlanBuilder:
                 if isinstance(eval_result.value, Static):
                     for var_name, var_value in facts.items():
                         self.ctx.register_static_var_global(var_name, var_value)
+                        self._registered_vars.add(var_name)
                 else:
                     for var_name in facts:
                         self.ctx.register_runtime_var(var_name, "set_fact")
+                        self._registered_vars.add(var_name)
 
         if module == "service_facts":
             self.ctx.register_runtime_var("services", "service_facts")
@@ -943,6 +966,19 @@ class PlanBuilder:
     def _process_handler(self, handler_def: HandlerTaskDef) -> Result[ResolvedHandler]:
         runtime_vars = [handler_def.loop_var] if handler_def.loop is not None else []
         with self.ctx.scoped(role=handler_def.role, source_file=handler_def.source_file, runtime_vars=runtime_vars):
+            if isinstance(handler_def.loop, TemplateListLoop):
+                for item in handler_def.loop.analyzed_items:
+                    if isinstance(item, AnalyzedValue):
+                        self._track_used_vars(item)
+
+            raw_when = handler_def._raw_dict.get("when")
+            if raw_when is not None:
+                raw_conditions = raw_when if isinstance(raw_when, list) else [raw_when]
+                for cond in raw_conditions:
+                    if isinstance(cond, str):
+                        analyzed = AnalyzedCondition.from_string(cond)
+                        self._track_used_vars_from_analysis(analyzed.analysis)
+
             eval_result = self._evaluate_template(handler_def.module_args, handler_def)
             if isinstance(eval_result, Err):
                 return eval_result
@@ -1014,9 +1050,29 @@ class PlanBuilder:
         location = replace(TaskLocation.from_task_def(task_def), line_start=labels[0].line)
         return Diagnostic(message=error.message, rule=error.rule, location=location, labels=labels, notes=notes)
 
+    def _on_template_loaded(self, template_content: str) -> None:
+        analyzed = AnalyzedValue.from_string(template_content, is_expression=False)
+        self._track_used_vars_from_analysis(analyzed.analysis)
+
+    def _track_used_vars_from_analysis(self, analysis: "TemplateAnalysis") -> None:
+        self._used_vars.update(analysis.all_vars)
+        for access in analysis.var_accesses:
+            if access.var_name == "vars" and len(access.fields) == 1:
+                self._used_vars.add(access.fields[0])
+
+    def _track_used_vars(self, value: TemplateInput | AnalyzedModuleArgs | AnalyzedCondition) -> None:
+        if isinstance(value, (AnalyzedValue, AnalyzedCondition)):
+            self._track_used_vars_from_analysis(value.analysis)
+        elif isinstance(value, AnalyzedStructure):
+            for leaf in value.leaves.values():
+                if isinstance(leaf, (AnalyzedValue, AnalyzedCondition)):
+                    self._track_used_vars_from_analysis(leaf.analysis)
+
     def _evaluate_template(
         self, value: TemplateInput | AnalyzedModuleArgs, task_def: TaskDef | HandlerTaskDef
     ) -> Result[EvalResult]:
+        self._track_used_vars(value)
+
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
@@ -1036,6 +1092,13 @@ class PlanBuilder:
     def _evaluate_condition(
         self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]", task_def: TaskDef
     ) -> Result[EvalResult]:
+        if isinstance(analyzed_when, AnalyzedCondition):
+            self._track_used_vars(analyzed_when)
+        elif isinstance(analyzed_when, list):
+            for cond in analyzed_when:
+                if isinstance(cond, AnalyzedCondition):
+                    self._track_used_vars(cond)
+
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
@@ -1056,6 +1119,8 @@ class PlanBuilder:
     def _validate_template_vars(
         self, analyzed: AnalyzedValue, source_path: Path, task_def: TaskDef
     ) -> Diagnostic | None:
+        self._track_used_vars(analyzed)
+
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
 

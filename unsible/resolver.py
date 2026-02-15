@@ -11,7 +11,6 @@ from unsible.lints import LintFn
 from unsible.marked_yaml import MarkedDict, load_yaml_file
 from unsible.partial_evaluation import (
     AnalyzedCondition,
-    AnalyzedStructure,
     AnalyzedValue,
     TemplateListLoop,
 )
@@ -142,41 +141,6 @@ def _check_notify(task_def: TaskDef, handler_index: _HandlerIndex) -> list[Diagn
 Analyzed = AnalyzedValue | AnalyzedCondition
 
 
-def _iter_task_analyzed(task_def: TaskDef) -> Iterator[Analyzed]:
-    when = task_def.when
-    if isinstance(when, AnalyzedCondition):
-        yield when
-    elif isinstance(when, list):
-        for c in when:
-            if isinstance(c, AnalyzedCondition):
-                yield c
-
-    if isinstance(task_def, ModuleTaskDef):
-        yield from task_def.module_args.leaves.values()
-
-    if isinstance(task_def, TemplateTaskDef) and isinstance(task_def.source, StaticTemplateSource):
-        if task_def.source.template_content is not None:
-            yield task_def.source.template_content
-
-    if isinstance(task_def.loop, TemplateListLoop):
-        for item in task_def.loop.analyzed_items:
-            if isinstance(item, AnalyzedValue):
-                yield item
-
-    for var_value in task_def.vars.values():
-        if isinstance(var_value, (AnalyzedValue, AnalyzedCondition)):
-            yield var_value
-        elif isinstance(var_value, AnalyzedStructure):
-            yield from var_value.leaves.values()
-
-    yield from task_def.notify
-
-    for key in ("failed_when", "changed_when", "until"):
-        raw_expr = task_def._raw_dict.get(key)
-        if raw_expr is not None and isinstance(raw_expr, str):
-            yield AnalyzedCondition.from_string(raw_expr)
-
-
 def _iter_handler_analyzed(handler: HandlerTaskDef) -> Iterator[Analyzed]:
     yield from handler.module_args.leaves.values()
 
@@ -211,23 +175,19 @@ def _collect_registered_vars(task_def: TaskDef, out: dict[str, TaskDef]) -> None
                 out.setdefault(key, task_def)
 
 
-def _walk_task_defs(
+def _walk_registered_vars(
     task_defs: list[TaskDef],
     registered: dict[str, TaskDef],
-    used: set[str],
 ) -> None:
     for task_def in task_defs:
         _collect_registered_vars(task_def, registered)
-        _collect_used_vars(_iter_task_analyzed(task_def), used)
 
         if isinstance(task_def, BlockTaskDef):
-            _walk_task_defs(task_def.block_tasks, registered, used)
+            _walk_registered_vars(task_def.block_tasks, registered)
         elif isinstance(task_def, IncludeTasksDef):
-            _walk_task_defs(task_def.children, registered, used)
+            _walk_registered_vars(task_def.children, registered)
         elif isinstance(task_def, IncludeRoleDef):
-            _walk_task_defs(task_def.children, registered, used)
-            for handler in task_def.handlers:
-                _collect_used_vars(_iter_handler_analyzed(handler), used)
+            _walk_registered_vars(task_def.children, registered)
 
 
 def _build_unused_var_labels(var_name: str, source_task: TaskDef) -> tuple[Label, ...]:
@@ -256,26 +216,44 @@ def _build_unused_var_labels(var_name: str, source_task: TaskDef) -> tuple[Label
     return tuple(labels)
 
 
-def _check_unused_registered_vars(task_defs: list[TaskDef], handlers: list[HandlerTaskDef]) -> list[Diagnostic]:
-    registered: dict[str, TaskDef] = {}
-    used: set[str] = set()
-    _walk_task_defs(task_defs, registered, used)
+def check_play_unused_vars(
+    task_defs: list[TaskDef],
+    handlers: list[HandlerTaskDef],
+    per_host_used: list[frozenset[str]],
+    per_host_registered: list[frozenset[str]],
+) -> list[Diagnostic]:
+    # Static walk gives us TaskDef references for building labels
+    registered_task_map: dict[str, TaskDef] = {}
+    _walk_registered_vars(task_defs, registered_task_map)
+
+    # Union of vars registered across any host during eval
+    all_registered: set[str] = set()
+    for host_registered in per_host_registered:
+        all_registered |= host_registered
+
+    handler_used: set[str] = set()
     for handler in handlers:
-        _collect_used_vars(_iter_handler_analyzed(handler), used)
+        _collect_used_vars(_iter_handler_analyzed(handler), handler_used)
+
+    all_used: set[str] = handler_used
+    for host_used in per_host_used:
+        all_used |= host_used
 
     diagnostics: list[Diagnostic] = []
-    for var_name, source_task in registered.items():
-        if var_name not in used:
-            labels = _build_unused_var_labels(var_name, source_task)
-            diagnostics.append(
-                Diagnostic.from_task_def(
-                    f"Registered variable '{var_name}' is never used",
-                    builtin_rules.UNUSED_REGISTERED_VAR,
-                    source_task,
-                    labels=labels,
-                    data={"var_name": var_name},
-                )
+    for var_name in all_registered - all_used:
+        source_task = registered_task_map.get(var_name)
+        if source_task is None:
+            continue
+        labels = _build_unused_var_labels(var_name, source_task)
+        diagnostics.append(
+            Diagnostic.from_task_def(
+                f"Registered variable '{var_name}' is never used",
+                builtin_rules.UNUSED_REGISTERED_VAR,
+                source_task,
+                labels=labels,
+                data={"var_name": var_name},
             )
+        )
     return diagnostics
 
 
@@ -292,8 +270,7 @@ class PlayResolver:
             handler_diags.extend(handler_index.register(h))
 
         resolved, walk_diags = self._walk(task_defs, role, handler_index)
-        unused_diags = _check_unused_registered_vars(resolved, self._play_handlers)
-        return resolved, handler_diags + walk_diags + unused_diags
+        return resolved, handler_diags + walk_diags
 
     def _walk(
         self,

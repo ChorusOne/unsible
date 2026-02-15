@@ -149,7 +149,7 @@ def test_register_used_in_loop_expression_no_warning():
     assert len(warnings) == 0
 
 
-def test_skipped_task_register_unused_warns():
+def test_skipped_task_register_not_flagged():
     host_vars = {"localhost": {"skip_it": False}}
     builder = make_builder("localhost", host_vars)
     tasks = [
@@ -160,8 +160,7 @@ def test_skipped_task_register_unused_warns():
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok)
     warnings = _warnings_for_rule(result.value, builtin_rules.UNUSED_REGISTERED_VAR)
-    assert len(warnings) == 1
-    assert "skipped_result" in warnings[0].message
+    assert len(warnings) == 0
 
 
 def test_set_fact_used_in_template_file_no_warning(tmp_path):
@@ -181,8 +180,26 @@ def test_set_fact_used_in_template_file_no_warning(tmp_path):
     assert len(warnings) == 0
 
 
-def test_register_used_in_same_block_no_warning():
+def test_register_in_skipped_block_not_flagged():
     builder = make_builder("localhost", {"localhost": {}}, groups={"other_group": ["other_host"]})
+    tasks = [
+        {
+            "when": "inventory_hostname in groups.other_group",
+            "block": [
+                {"find": {"paths": "/tmp", "file_type": "directory"}, "register": "dirs_to_delete"},
+                {"file": {"path": "{{ item.path }}", "state": "absent"}, "loop": "{{ dirs_to_delete.files }}"},
+            ],
+        }
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    warnings = _warnings_for_rule(result.value, builtin_rules.UNUSED_REGISTERED_VAR)
+    assert len(warnings) == 0
+
+
+def test_register_used_in_same_block_no_warning():
+    builder = make_builder("localhost", {"localhost": {}}, groups={"other_group": ["localhost"]})
     tasks = [
         {
             "when": "inventory_hostname in groups.other_group",
@@ -342,6 +359,44 @@ def test_set_fact_used_in_role_handler_no_warning(tmp_path):
 
     builder = make_builder("localhost", playbook_dir=str(tmp_path))
     tasks = [{"include_role": {"name": "myrole"}}]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    warnings = _warnings_for_rule(result.value, builtin_rules.UNUSED_REGISTERED_VAR)
+    assert len(warnings) == 0
+
+
+def test_set_fact_used_in_lookup_template_no_warning(tmp_path):
+    template_file = tmp_path / "templates" / "config.j2"
+    template_file.parent.mkdir()
+    template_file.write_text("server={{ my_server }}")
+
+    builder = make_builder(
+        "localhost",
+        playbook_dir=str(tmp_path),
+        safe_lookup_plugins=frozenset({"template"}),
+    )
+    tasks = [
+        {"set_fact": {"my_server": "web01"}},
+        {"debug": {"msg": "{{ lookup('template', 'config.j2') }}"}},
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    warnings = _warnings_for_rule(result.value, builtin_rules.UNUSED_REGISTERED_VAR)
+    assert len(warnings) == 0
+
+
+def test_dynamic_template_src_no_false_positive(tmp_path):
+    template_file = tmp_path / "templates" / "myprefix_mysuffix.j2"
+    template_file.parent.mkdir()
+    template_file.write_text("content here")
+
+    builder = make_builder("localhost", playbook_dir=str(tmp_path))
+    tasks = [
+        {"set_fact": {"prefix": "myprefix", "suffix": "mysuffix"}},
+        {"template": {"src": "{{ prefix ~ '_' ~ suffix }}.j2", "dest": "/etc/config"}},
+    ]
 
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok)
