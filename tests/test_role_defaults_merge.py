@@ -247,7 +247,7 @@ def test_group_specific_role_defaults(tmp_path):
     prepared = prepare_play(parsed, inv)
     assert prepared is not None
 
-    host_vars = prepared.host_vars["host1"]
+    host_vars = prepared.hostvars["host1"]
     assert host_vars["port"] == 443
     assert host_vars["ssl"] is True
     assert host_vars["env"] == "default"
@@ -286,7 +286,7 @@ def test_group_defaults_overridden_by_play_vars(tmp_path):
     assert prepared is not None
 
     # play vars (inline) should override both main defaults AND group defaults
-    assert prepared.host_vars["host1"]["port"] == 9090
+    assert prepared.hostvars["host1"]["port"] == 9090
 
 
 def test_group_defaults_different_hosts_get_different_defaults(tmp_path):
@@ -320,12 +320,12 @@ def test_group_defaults_different_hosts_get_different_defaults(tmp_path):
     prepared = prepare_play(parsed, inv)
     assert prepared is not None
 
-    web_vars = prepared.host_vars["web1"]
+    web_vars = prepared.hostvars["web1"]
     assert web_vars["port"] == 443
     assert web_vars["web_flag"] is True
     assert "db_flag" not in web_vars
 
-    db_vars = prepared.host_vars["db1"]
+    db_vars = prepared.hostvars["db1"]
     assert db_vars["port"] == 5432
     assert db_vars["db_flag"] is True
     assert "web_flag" not in db_vars
@@ -356,4 +356,4 @@ def test_no_group_defaults_uses_main_only(tmp_path):
     prepared = prepare_play(parsed, inv)
     assert prepared is not None
 
-    assert prepared.host_vars["host1"]["port"] == 80
+    assert prepared.hostvars["host1"]["port"] == 80

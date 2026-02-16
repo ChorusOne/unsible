@@ -132,3 +132,51 @@ def test_dict_with_runtime_template_ok():
 
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok), f"Expected Ok for dict with runtime template, got {result}"
+
+
+def test_subscript_access_ok_despite_sibling_unresolvable_field():
+    """servers['web1']['ip'] should not fail just because servers.web1
+    also contains an unresolvable field. Double-subscript access generates
+    two Getitem nodes; the prefix chain servers['web1'] must not cause
+    find_missing_in_nested to scan the entire intermediate dict."""
+    host_vars = {
+        "host1": {
+            "servers": {
+                "web1": {
+                    "ip": "10.0.0.1",
+                    "config": "{{ chain }}",
+                },
+            },
+        },
+    }
+
+    builder = make_builder("host1", host_vars)
+    tasks = [
+        {"debug": {"msg": "{{ servers['web1']['ip'] }}"}},
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok), f"Expected Ok when accessing a resolvable subscript field, got {result}"
+    assert result.value.tasks[0].args.msg == "10.0.0.1"
+
+
+def test_subscript_then_dot_access_ok_despite_sibling_unresolvable_field():
+    host_vars = {
+        "host1": {
+            "servers": {
+                "web1": {
+                    "ip": "10.0.0.1",
+                    "config": "{{ chain }}",
+                },
+            },
+        },
+    }
+
+    builder = make_builder("host1", host_vars)
+    tasks = [
+        {"debug": {"msg": "{{ servers['web1'].ip }}"}},
+    ]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok), f"Expected Ok when accessing a resolvable subscript+dot field, got {result}"
+    assert result.value.tasks[0].args.msg == "10.0.0.1"

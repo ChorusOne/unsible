@@ -2,7 +2,10 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from unsible.lib import AnsibleHostvarsProxy
 
 from jinja2 import Environment
 from yaml import YAMLError
@@ -122,7 +125,7 @@ class PlanBuilder:
     def __init__(
         self,
         host: str,
-        host_vars: dict,
+        hostvars: "AnsibleHostvarsProxy",
         group_vars: dict,
         playbook_dir: str,
         groups: dict[str, list[str]],
@@ -149,7 +152,7 @@ class PlanBuilder:
 
         self.ctx = PlanContext(
             host,
-            host_vars,
+            hostvars,
             group_vars,
             playbook_dir,
             groups,

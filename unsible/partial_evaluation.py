@@ -500,8 +500,18 @@ def _validate_accesses(
     warnings: list[RawDiagnostic] = []
     unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
 
-    for access in analysis.var_accesses:
+    # a['b']['c'] yields both (a,b,c) and (a,b) as separate accesses;
+    # validate longest first, skip prefixes so intermediate dicts aren't scanned whole
+    accesses = sorted(analysis.var_accesses, key=lambda a: len(a.positions), reverse=True)
+    validated_prefixes: set[tuple[str, tuple[str, ...]]] = set()
+
+    for access in accesses:
         if access.var_name in optional_vars:
+            continue
+
+        if access.key in validated_prefixes:
+            if access.fields:
+                validated_prefixes.add((access.var_name, access.fields[:-1]))
             continue
 
         error: RawDiagnostic | None = None
@@ -518,6 +528,9 @@ def _validate_accesses(
             if access.key in unreachable:
                 continue
             return warnings, error
+
+        if access.fields:
+            validated_prefixes.add((access.var_name, access.fields[:-1]))
 
     return warnings, None
 
@@ -1008,17 +1021,14 @@ def _validate_static_field_access(
     if len(positions) < 2:
         return None
 
-    if positions[0].name == "hostvars":
-        return None
-
     current = root_value
-    if current is None or not isinstance(current, (dict, list)):
+    if current is None or not isinstance(current, (Mapping, list)):
         return None
 
     for i, pos in enumerate(positions[1:]):
         field = pos.name
-        if isinstance(current, dict):
-            if field in _DICT_METHODS:
+        if isinstance(current, Mapping):
+            if isinstance(current, dict) and field in _DICT_METHODS:
                 return None
             if field not in current:
                 chain = positions[: i + 2]

@@ -7,9 +7,10 @@ import json
 import random
 import re
 import shlex
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, Callable, NotRequired, TypedDict
 
 import jinja2.filters as jinja_filters
 import jmespath
@@ -29,28 +30,40 @@ class AnsibleUndefined(Undefined):
         raise UndefinedError(f"Attempted to render undefined variable: {self._undefined_name!r}")
 
 
-class AnsibleHostvars:
-    """Injected as 'hostvars' during static analysis.
-    Absorbs arbitrary subscript/attr access so hostvars[host][key]
-    patterns don't produce AnsibleUndefined during rendering."""
+class AnsibleHostvarsProxy(Mapping[str, Any]):
+    """Lazy proxy for Ansible's `hostvars` magic variable.
+    Resolves a host's merged vars on first access and caches the result.
+    Returns AnsibleUndefined for unknown hosts so that runtime-only
+    hostnames (e.g. from register) don't crash static analysis."""
 
-    def __getitem__(self, key):
-        return self
+    __slots__ = ("_all_hosts", "_resolve", "_cache")
 
-    def __getattr__(self, name):
-        return self
+    def __init__(self, all_hosts: frozenset[str], resolve: Callable[[str], dict]):
+        self._all_hosts = all_hosts
+        self._resolve = resolve
+        self._cache: dict[str, dict] = {}
 
-    def __str__(self):
+    def __getitem__(self, hostname: str) -> Any:
+        if not isinstance(hostname, str) or hostname not in self._all_hosts:
+            return AnsibleUndefined(name=f"hostvars[{hostname!r}]")
+        if hostname not in self._cache:
+            self._cache[hostname] = self._resolve(hostname)
+        return self._cache[hostname]
+
+    def __contains__(self, hostname: object) -> bool:
+        return hostname in self._all_hosts
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._all_hosts)
+
+    def __len__(self) -> int:
+        return len(self._all_hosts)
+
+    def __str__(self) -> str:
         return ""
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         return True
-
-    def __iter__(self):
-        return iter(())
-
-    def __len__(self):
-        return 0
 
 
 class UnsibleOmit:

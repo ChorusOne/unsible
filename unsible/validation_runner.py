@@ -11,6 +11,7 @@ from unsible.inventory import (
     get_merged_host_vars,
     match_host_pattern,
 )
+from unsible.lib import AnsibleHostvarsProxy
 from unsible.lints import LintFn
 from unsible.marked_yaml import MarkedStr
 from unsible.plan_builder import ExecutionPlan, PlanBuilder
@@ -45,7 +46,7 @@ class PreparedPlay:
     task_count: int
     host_count: int
     play_hosts: set[str]
-    host_vars: dict[str, dict]
+    hostvars: AnsibleHostvarsProxy
     combined_group_vars: dict
     parsed_tasks: list[TaskDef]
     play_handlers: list[HandlerTaskDef]
@@ -172,6 +173,15 @@ def prepare_play(play: ParsedPlay, inv: Inventory, extra_vars: dict = {}) -> Pre
 
     combined_group_vars = {**inv.group_vars.get("all", {}), **play.play.vars}
 
+    playbook_dir = play.playbook_dir
+
+    def resolve_hostvars(hostname: str) -> dict:
+        if hostname in host_vars:
+            return host_vars[hostname]
+        return get_merged_host_vars(inv, hostname, playbook_dir=playbook_dir)
+
+    hostvars = AnsibleHostvarsProxy(frozenset(inv.hosts), resolve_hostvars)
+
     return PreparedPlay(
         play_idx=play.play_idx,
         total_plays=play.total_plays,
@@ -179,11 +189,11 @@ def prepare_play(play: ParsedPlay, inv: Inventory, extra_vars: dict = {}) -> Pre
         task_count=len(play.parsed_tasks),
         host_count=len(play_hosts),
         play_hosts=play_hosts,
-        host_vars=host_vars,
+        hostvars=hostvars,
         combined_group_vars=combined_group_vars,
         parsed_tasks=play.parsed_tasks,
         play_handlers=play.play_handlers,
-        playbook_dir=play.playbook_dir,
+        playbook_dir=playbook_dir,
         groups=inv.groups,
         inventory_dir=inv.inventory_dir,
     )
@@ -203,7 +213,7 @@ def validate_play(
     for host in live_hosts:
         builder = PlanBuilder(
             host,
-            play.host_vars,
+            play.hostvars,
             play.combined_group_vars,
             play.playbook_dir,
             play.groups,

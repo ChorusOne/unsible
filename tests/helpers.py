@@ -1,6 +1,7 @@
 from yaml import Mark
 
 from unsible.errors import Result
+from unsible.lib import AnsibleHostvarsProxy
 from unsible.marked_yaml import MarkedDict, MarkedInt, MarkedStr
 from unsible.plan_builder import PlanBuilder
 from unsible.plan_context import (
@@ -32,6 +33,11 @@ def _mark_recursive(obj):
     return obj
 
 
+def _make_hostvars_proxy(host, host_vars):
+    all_hosts = frozenset(host_vars.keys()) | {host}
+    return AnsibleHostvarsProxy(all_hosts, lambda h: host_vars.get(h, {}))
+
+
 def make_builder(
     host,
     host_vars={},
@@ -43,12 +49,15 @@ def make_builder(
     safe_lookup_plugins=frozenset(),
     lints=[],
     inventory_dir=".",
+    hostvars=None,
     **kwargs,
 ):
+    if hostvars is None:
+        hostvars = _make_hostvars_proxy(host, host_vars)
     jinja_env = make_jinja_env(playbook_dir)
     return PlanBuilder(
         host,
-        host_vars,
+        hostvars,
         group_vars,
         playbook_dir,
         groups,
@@ -73,11 +82,14 @@ def make_context(
     extra_vars={},
     safe_lookup_plugins=frozenset(),
     inventory_dir=".",
+    hostvars=None,
 ):
+    if hostvars is None:
+        hostvars = _make_hostvars_proxy(host, host_vars)
     jinja_env = make_jinja_env(playbook_dir)
     return PlanContext(
         host,
-        host_vars,
+        hostvars,
         group_vars,
         playbook_dir,
         groups,

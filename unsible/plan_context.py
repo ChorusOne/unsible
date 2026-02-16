@@ -14,7 +14,7 @@ from unsible import builtin_rules
 from unsible.ansible_compat.compat_imports import load_plugin_with_compat
 from unsible.ansible_config import resolve_plugin_paths
 from unsible.lib import (
-    AnsibleHostvars,
+    AnsibleHostvarsProxy,
     AnsibleUndefined,
     UnsibleOmit,
     register_ansible_filters,
@@ -147,7 +147,7 @@ class PlanContext:
     def __init__(
         self,
         host: str,
-        host_vars: dict,
+        hostvars: AnsibleHostvarsProxy,
         group_vars: dict,
         playbook_dir: str,
         groups: dict[str, list[str]],
@@ -167,7 +167,7 @@ class PlanContext:
         self._safe_lookup_plugins = safe_lookup_plugins
         self.safe_lookup_names = BUILTIN_SAFE_LOOKUPS | safe_lookup_plugins
 
-        resolved_host_vars = host_vars.get(host, {})
+        resolved_host_vars = hostvars[host]
 
         self.jinja_env = jinja_env
         self._jinja_globals = {
@@ -190,7 +190,7 @@ class PlanContext:
             "groups": groups,
             "ansible_check_mode": check_mode,
             "ansible_managed": "Ansible managed",
-            "hostvars": AnsibleHostvars(),
+            "hostvars": hostvars,
             "vars": AnsibleVarsProxy(self._get_resolving_context),
             **extra_vars,
         }
