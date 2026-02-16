@@ -11,6 +11,7 @@ from unsible.lints.complex_expression import (
 )
 from unsible.lints.key_order import check as check_key_order
 from unsible.lints.no_jinja_when import check as check_no_jinja_when
+from unsible.lints.no_register import check as check_no_register
 from unsible.lints.no_vars_access import RULE as NO_VARS_ACCESS_RULE
 from unsible.lints.no_vars_access import check as check_no_vars_access
 from unsible.lints.risky_file_permissions import check as check_risky_file_permissions
@@ -506,3 +507,40 @@ def test_complex_expression_warns_when_clause(tmp_path):
     resolved, _ = _parse_and_resolve(task_file)
     warnings = check_complex_expression(resolved[0])
     assert len(warnings) == 1
+
+
+# --- no-register lint ---
+
+
+def test_no_register_warns_stat_without_register():
+    td = _parse({"stat": {"path": "/tmp/foo"}})
+    warnings = check_no_register(td)
+    assert len(warnings) == 1
+    assert "stat" in warnings[0].message
+    assert "register" in warnings[0].message
+
+
+def test_no_register_no_warn_stat_with_register():
+    td = _parse({"stat": {"path": "/tmp/foo"}, "register": "st"})
+    warnings = check_no_register(td)
+    assert warnings == []
+
+
+def test_no_register_warns_slurp_without_register():
+    td = _parse({"slurp": {"src": "/tmp/foo"}})
+    warnings = check_no_register(td)
+    assert len(warnings) == 1
+    assert "slurp" in warnings[0].message
+
+
+def test_no_register_warns_find_without_register():
+    td = _parse({"find": {"paths": "/tmp", "patterns": "*.log"}})
+    warnings = check_no_register(td)
+    assert len(warnings) == 1
+    assert "find" in warnings[0].message
+
+
+def test_no_register_no_warn_debug():
+    td = _parse({"debug": {"msg": "hi"}})
+    warnings = check_no_register(td)
+    assert warnings == []

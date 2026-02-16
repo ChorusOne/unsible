@@ -8,6 +8,7 @@ from unsible.lints import (
     jinja_set,
     key_order,
     no_jinja_when,
+    no_register,
     no_vars_access,
     risky_file_permissions,
     risky_octal,
@@ -27,6 +28,7 @@ LINT_REGISTRY: dict[str, LintFn] = {
     jinja_set.RULE.id: jinja_set.check,
     no_vars_access.RULE.id: no_vars_access.check,
     complex_expression.RULE.id: complex_expression.check,
+    no_register.RULE.id: no_register.check,
 }
 
 ALL_LINTS: list[LintFn] = list(LINT_REGISTRY.values())
