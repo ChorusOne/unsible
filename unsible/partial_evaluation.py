@@ -337,6 +337,8 @@ def _analyze_ast(ast) -> _AstInfo:
 def _find_undefined_vars(
     analysis: "TemplateAnalysis", context: Mapping[str, Any], known_vars: frozenset[str], evaluate_branches: bool
 ) -> tuple[frozenset[str], frozenset[str]]:
+    # Fast path: only checks top-level missing vars (not in context at all).
+    # Transitive failures (defined but Unresolved) are caught in _validate_template_vars.
     candidate = analysis.all_vars - analysis.optional_vars - known_vars
     if not candidate:
         return analysis.optional_vars, frozenset()
@@ -449,6 +451,8 @@ def _validate_template_vars(
     evaluate_branches: bool,
     undefined_msg: str = "Undefined variables",
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None, bool]:
+    # Fast path, finds vars not in context.
+    # There's no guarantee the found vars (top-level) are _resolvable
     optional_vars, undefined_vars = _find_undefined_vars(analysis, context, known_vars, evaluate_branches)
 
     if undefined_vars:
@@ -469,6 +473,13 @@ def _validate_template_vars(
                 has_runtime_dep = True
             else:
                 resolved_vars[var] = resolved
+
+    # Branch analysis is expensive, so only run it when we actually hit unresolved vars
+    if unresolved and evaluate_branches and analysis.has_conditionals:
+        branch_optional = _find_optional_vars_if(analysis.ast, context)
+        unresolved = [u for u in unresolved if u.var not in branch_optional]
+        optional_vars = optional_vars | branch_optional
+
     if unresolved:
         all_direct = frozenset(u.var for u in unresolved)
         all_undefined = frozenset().union(*(u.all_undefined() for u in unresolved))
@@ -1269,7 +1280,17 @@ def _try_evaluate_condition_node(test_node, context: Mapping[str, Any], jinja_en
     if missing_vars:
         return None
 
-    result = _eval_node(test_node, jinja_env, context)
+    # Vars guarded by `is defined` that resolve to Unresolved (broken transitive deps)
+    # should be treated as undefined so the `is defined` test returns False
+    eval_context: Mapping[str, Any] = context
+    if optional_vars:
+        unresolved_vars = {v for v in optional_vars if v in context and isinstance(context[v], Unresolved)}
+        if unresolved_vars:
+            eval_context = {k: v for k, v in context.items() if k not in unresolved_vars}
+
+    result = _eval_node(test_node, jinja_env, eval_context)
+    if isinstance(result, Unresolved):
+        return None
     return bool(result)
 
 

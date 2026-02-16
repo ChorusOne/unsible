@@ -288,6 +288,35 @@ def test_extract_required_vars_if_provably_true(extractor):
     assert "some_flag" not in required
 
 
+def test_validate_template_guard_with_unresolvable_flag():
+    from unsible.partial_evaluation import _validate_template_vars, analyze_template
+    from unsible.resolving_context import ResolvingContext
+
+    env = Environment()
+    register_ansible_filters(env)
+
+    template = """
+    {% if remote_flag is defined and remote_flag %}
+        {{ guarded_var }}
+    {% else %}
+        {{ fallback_var }}
+    {% endif %}
+    """
+
+    raw_vars = {
+        "remote_flag": "{{ some_ndef_var }}",
+        "guarded_var": "{{ another_ndef_var }}",
+        "fallback_var": "safe_value",
+    }
+
+    ctx = ResolvingContext(raw_vars, {}, env, frozenset())
+    analysis = analyze_template(template)
+
+    _warnings, error, _has_runtime = _validate_template_vars(analysis, ctx, frozenset(), {}, evaluate_branches=True)
+
+    assert error is None
+
+
 def test_extract_required_vars_nested_if_blocks(extractor):
     template = """
     {{ outer_required }}
