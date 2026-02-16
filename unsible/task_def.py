@@ -40,6 +40,8 @@ NON_MODULE_KEYS = {
     "tags",
     "until",
     "delay",
+    "async",
+    "poll",
     "no_log",
     "run_once",
     "with_fileglob",
@@ -345,7 +347,7 @@ def parse_task_def(raw: RawTask) -> TaskDef:
             block_tasks=parsed_block_tasks,
         )
 
-    if module in ("include_tasks", "import_tasks"):
+    if module in ("include", "include_tasks", "import_tasks"):
         args = task_dict.get(module_key, {})
         if isinstance(args, str):
             file_path = args
