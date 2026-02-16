@@ -82,6 +82,13 @@ def resolve_role_dependencies(
 
 
 @dataclass(frozen=True, slots=True)
+class ImportEntry:
+    source_file: str
+    line: int | None
+    name: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class Play:
     name: str | None
     hosts: list[str]
@@ -93,6 +100,7 @@ class Play:
     vars_over_defaults: dict = field(default_factory=dict)
     tags: list[str] = field(default_factory=list)
     serial: int | None = None
+    import_context: tuple[ImportEntry, ...] = ()
 
     @staticmethod
     def from_dict(play_dict: dict, playbook_dir: str, playbook_filename: str) -> "Play":

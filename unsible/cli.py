@@ -11,12 +11,20 @@ from yaml import YAMLError
 from unsible import builtin_rules
 from unsible.ansible_config import find_ansible_cfg, parse_ansible_cfg
 from unsible.config import DEFAULT_CONFIG, list_lints, load_config
-from unsible.errors import Err, YamlParseError, format_basic, format_github
+from unsible.errors import (
+    Diagnostic,
+    Err,
+    FileNote,
+    YamlParseError,
+    format_basic,
+    format_github,
+)
 from unsible.fancy import format_fancy
 from unsible.inventory import HashBehaviour, load_inventory_with_limit
 from unsible.lints import get_active_lints
 from unsible.marked_yaml import load_yaml_file
 from unsible.plan_context import InventoryCache
+from unsible.play import ImportEntry
 from unsible.resolver import check_play_unused_vars
 from unsible.rule import Severity
 from unsible.task_def import BlockTaskDef, IncludeRoleDef, IncludeTasksDef, TaskDef
@@ -93,6 +101,21 @@ def _resolve_hash_behaviour(start_path: str) -> HashBehaviour:
     return HashBehaviour.REPLACE
 
 
+def _with_import_context(diagnostic: Diagnostic, import_context: tuple[ImportEntry, ...]) -> Diagnostic:
+    if not import_context:
+        return diagnostic
+    notes: list[FileNote | str] = []
+    for entry in import_context:
+        header = "imported from playbook"
+        if entry.name:
+            header = f"imported via '{entry.name}'"
+        if entry.line is not None:
+            notes.append(FileNote(header=header, file_path=entry.source_file, line_start=entry.line))
+        else:
+            notes.append(f"{header}: {entry.source_file}")
+    return replace(diagnostic, notes=diagnostic.notes + tuple(notes))
+
+
 def cmd_lint(args) -> None:
     config = load_user_config(args)
     lints = get_active_lints(config.disabled_lints)
@@ -105,7 +128,7 @@ def cmd_lint(args) -> None:
             w = config.promote_diagnostic(w)
             if w not in seen and config.should_show(w):
                 seen.add(w)
-                print(formatter(w))
+                print(formatter(_with_import_context(w, play.play.import_context)))
                 if w.severity is Severity.ERROR:
                     errors += 1
                 else:
@@ -132,7 +155,7 @@ def cmd_eval(args) -> None:
             w = config.promote_diagnostic(w)
             if w not in seen_diagnostics and config.should_show(w):
                 seen_diagnostics.add(w)
-                print(formatter(w), flush=True)
+                print(formatter(_with_import_context(w, play.play.import_context)), flush=True)
                 if w.severity is Severity.ERROR:
                     failure_count += 1
                 else:
@@ -208,7 +231,7 @@ def cmd_eval(args) -> None:
                 result = validation.result
                 if isinstance(result, Err):
                     diag = replace(result.error, host=validation.host)
-                    print(formatter(diag))
+                    print(formatter(_with_import_context(diag, play.play.import_context)))
                     failure_count += 1
                 else:
                     per_host_used.append(result.value.used_vars)
@@ -227,7 +250,8 @@ def cmd_eval(args) -> None:
                                 failure_count += 1
                             else:
                                 warning_count += 1
-                            print(formatter(replace(w, host=validation.host)))
+                            w_display = _with_import_context(replace(w, host=validation.host), play.play.import_context)
+                            print(formatter(w_display))
 
         for w in check_play_unused_vars(
             prepared.parsed_tasks, prepared.play_handlers, per_host_used, per_host_registered
@@ -240,7 +264,7 @@ def cmd_eval(args) -> None:
                 failure_count += 1
             else:
                 warning_count += 1
-            print(formatter(w))
+            print(formatter(_with_import_context(w, play.play.import_context)))
 
     if not quiet:
         print(f"\n{'=' * 60}")
