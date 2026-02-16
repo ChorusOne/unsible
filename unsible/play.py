@@ -106,6 +106,7 @@ class Play:
     tags: list[str] = field(default_factory=list)
     serial: int | None = None
     import_context: tuple[ImportEntry, ...] = ()
+    vars_files: list[str | MarkedStr] = field(default_factory=list)
 
     @staticmethod
     def from_dict(play_dict: dict, playbook_dir: str, playbook_filename: str, hash_behaviour: HashBehaviour) -> "Play":
@@ -133,13 +134,17 @@ class Play:
                 rd = load_role_defaults(role_name, playbook_dir, hash_behaviour)
                 role_defaults_merged = _merge_vars(role_defaults_merged, rd, hash_behaviour)
 
+        collected_vars_files: list[str | MarkedStr] = []
         if "vars_files" in play_dict:
             vars_files = play_dict["vars_files"]
             if isinstance(vars_files, str):
                 vars_files = [vars_files]
+            elif not isinstance(vars_files, list):
+                vars_files = [vars_files]
 
             for vars_file in vars_files:
-                vars_file_path = os.path.join(playbook_dir, vars_file)
+                collected_vars_files.append(vars_file)
+                vars_file_path = os.path.join(playbook_dir, str(vars_file))
                 if os.path.exists(vars_file_path):
                     vars_data = load_yaml_vars_file(vars_file_path)
                     if vars_data:
@@ -212,6 +217,7 @@ class Play:
             vars_over_defaults=vars_over_defaults,
             tags=tags,
             serial=serial,
+            vars_files=collected_vars_files,
         )
 
 

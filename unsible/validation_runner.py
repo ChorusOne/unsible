@@ -2,7 +2,8 @@ import os
 from dataclasses import dataclass
 from typing import Generator, Iterator
 
-from unsible.errors import Diagnostic, Err, Ok
+from unsible import builtin_rules
+from unsible.errors import Diagnostic, Err, Ok, TaskLocation
 from unsible.inventory import (
     Inventory,
     _merge_vars,
@@ -11,6 +12,7 @@ from unsible.inventory import (
     match_host_pattern,
 )
 from unsible.lints import LintFn
+from unsible.marked_yaml import MarkedStr
 from unsible.plan_builder import ExecutionPlan, PlanBuilder
 from unsible.plan_context import InventoryCache
 from unsible.play import Play, load_role_group_defaults, parse_playbook
@@ -59,6 +61,36 @@ class HostValidationResult:
     groups: dict[str, list[str]]
 
 
+def _validate_play_vars_files(play: Play, playbook_dir: str, playbook_filename: str) -> list[Diagnostic]:
+    diagnostics: list[Diagnostic] = []
+
+    for vars_file in play.vars_files:
+        vars_file_str = str(vars_file)
+        vars_file_path = os.path.join(playbook_dir, vars_file_str)
+
+        if not os.path.exists(vars_file_path):
+            line_num = None
+            if isinstance(vars_file, MarkedStr) and vars_file.mark:
+                line_num = vars_file.mark.line
+
+            location = TaskLocation(
+                source_file=playbook_filename,
+                task_module="play",
+                task_name=play.name or "unnamed play",
+                line_start=line_num,
+                line_end=line_num,
+            )
+
+            diagnostic = Diagnostic(
+                message=f"Variables file not found: {vars_file_str}",
+                rule=builtin_rules.FILE_NOT_FOUND,
+                location=location,
+            )
+            diagnostics.append(diagnostic)
+
+    return diagnostics
+
+
 def parse_playbook_plays(playbook_path: str, lints: list[LintFn]) -> Generator[ParsedPlay, None, None]:
     if not os.path.exists(playbook_path):
         raise FileNotFoundError(f"Playbook not found: {playbook_path}")
@@ -68,6 +100,22 @@ def parse_playbook_plays(playbook_path: str, lints: list[LintFn]) -> Generator[P
     playbook_filename = os.path.basename(playbook_path)
 
     for play_idx, play in enumerate(plays):
+        vars_files_diagnostics = _validate_play_vars_files(play, playbook_dir, os.path.abspath(playbook_path))
+
+        if vars_files_diagnostics:
+            pp = ParsedPlay(
+                play_idx=play_idx,
+                total_plays=len(plays),
+                play=play,
+                parsed_tasks=[],
+                play_handlers=[],
+                lint_warnings=vars_files_diagnostics,
+                playbook_dir=playbook_dir,
+                playbook_filename=os.path.abspath(playbook_path),
+            )
+            yield pp
+            return
+
         task_defs = parse_raw_tasks(play.tasks)
         play_handlers = parse_raw_handlers(play.handlers) if play.handlers else []
         resolver = PlayResolver(playbook_dir, play_handlers, lints)
