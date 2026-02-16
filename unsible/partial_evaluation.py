@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
-from jinja2 import Environment, meta, nodes
+from jinja2 import Environment, UndefinedError, meta, nodes
 from jinja2.runtime import Context
 from jinja2.utils import consume
 
@@ -585,6 +585,8 @@ class AnalyzedValue:
         if self.compiled_expression is not None:
             try:
                 result = _eval_compiled_expression(jinja_env, self.compiled_expression, jinja_context)
+            except UndefinedError:
+                return RuntimeTemplate(raw=self.raw), warnings, None
             except (TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
@@ -594,6 +596,8 @@ class AnalyzedValue:
 
         try:
             rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
+        except UndefinedError:
+            return RuntimeTemplate(raw=self.raw), warnings, None
         except (TypeError, ValueError, AttributeError, KeyError) as e:
             error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
             return Static(None), warnings, error
@@ -671,6 +675,8 @@ class AnalyzedCondition:
 
             try:
                 result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)
+            except UndefinedError:
+                return RuntimeTemplate(raw=self.raw), warnings, None
             except (TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error

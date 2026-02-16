@@ -2,6 +2,7 @@ import pytest
 
 from tests.helpers import build_from_dicts, make_builder, make_context
 from unsible.errors import Ok
+from unsible.lib import AnsibleUndefined
 
 
 @pytest.fixture
@@ -248,3 +249,177 @@ def test_transitive_runtime_dep_not_evaluated():
     assert result["peers_static"] == ["peer1", "peer2"]
     assert result["peers_from_lookup"] == "{{ lookup('custom_plugin', 'arg') }}"
     assert result["all_peers"] == "{{ peers_from_lookup + peers_static }}"
+
+
+def test_vars_proxy_resolves_static_key():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={"my_uid": "1001"},
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ vars["my_uid"] }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+    plan = result.value
+    assert plan.tasks[0].args.msg == "1001"
+
+
+def test_vars_proxy_resolves_computed_key():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "network": "testnet",
+            "avalanche_testnet_uid": "5000",
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ vars["avalanche_" + network + "_uid"] }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+    plan = result.value
+    assert plan.tasks[0].args.msg == "5000"
+
+
+def test_vars_proxy_resolves_template_values():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={"base": "hello", "derived": "{{ base }}_world"},
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ vars["derived"] }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+    plan = result.value
+    assert plan.tasks[0].args.msg == "hello_world"
+
+
+def test_vars_proxy_tracks_scope_changes():
+    ctx = _make_ctx(group_vars={"val": "outer"})
+
+    result1 = ctx.build_context()
+    assert result1["vars"]["val"] == "outer"
+
+    ctx.push_scope(vars={"val": "inner"})
+    result2 = ctx.build_context()
+    assert result2["vars"]["val"] == "inner"
+
+    ctx.pop_scope()
+    result3 = ctx.build_context()
+    assert result3["vars"]["val"] == "outer"
+
+
+def test_vars_proxy_missing_key_returns_undefined():
+    ctx = _make_ctx(group_vars={"network": "testnet"})
+
+    result = ctx.build_context()
+    val = result["vars"]["ansible_ens4"]
+    assert isinstance(val, AnsibleUndefined)
+
+
+def test_vars_proxy_missing_computed_key_does_not_crash():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={"iface": "ens3"},
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ vars["ansible_" + iface] }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok)
+
+
+def test_vars_proxy_is_defined_check_works():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={"iface": "ens3"},
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {
+            "debug": {"msg": "has it"},
+            "when": 'vars["ansible_" + iface] is defined',
+        },
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), result
+    plan = result.value
+    assert len(plan.tasks) == 0
+
+
+def test_vars_proxy_is_defined_check_true_when_exists():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={"iface": "ens3", "ansible_ens3": {"ipv4": {"address": "10.0.0.1"}}},
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {
+            "debug": {"msg": "has it"},
+            "when": 'vars["ansible_" + iface] is defined',
+        },
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), result
+    plan = result.value
+    assert len(plan.tasks) == 1

@@ -8,6 +8,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
+from jinja2 import Environment, UndefinedError
+
+from unsible import builtin_rules
+from unsible.ansible_compat.compat_imports import load_plugin_with_compat
+from unsible.ansible_config import resolve_plugin_paths
+from unsible.lib import (
+    AnsibleHostvars,
+    AnsibleUndefined,
+    UnsibleOmit,
+    register_ansible_filters,
+)
+from unsible.partial_evaluation import (
+    JINJA_ENV,
+    RegisteredVar,
+    _render_template,
+)
+from unsible.play import find_role_base
+from unsible.resolver import resolve_tasks_path as _resolve_tasks_path
+from unsible.resolver import resolve_template_path as _resolve_template_path
+from unsible.resolving_context import ResolvingContext
+from unsible.rule import Rule
+from unsible.task_def import TaskDef
+
 
 class OverlayDict(Mapping[str, Any]):
     __slots__ = ("_parent", "_own")
@@ -46,27 +69,33 @@ class OverlayDict(Mapping[str, Any]):
         return set(self._own) | set(self._parent.keys())
 
 
-from jinja2 import Environment
+class AnsibleVarsProxy:
+    """Proxy for Ansible's `vars` dict.
+    Delegates lookups to ResolvingContext so that
+    `vars["key"]` resolves the same way as `{{ key }}`
+    """
 
-from unsible import builtin_rules
-from unsible.ansible_compat.compat_imports import load_plugin_with_compat
-from unsible.ansible_config import resolve_plugin_paths
-from unsible.lib import (
-    AnsibleUndefined,
-    UnsibleOmit,
-    register_ansible_filters,
-)
-from unsible.partial_evaluation import (
-    JINJA_ENV,
-    RegisteredVar,
-    _render_template,
-)
-from unsible.play import find_role_base
-from unsible.resolver import resolve_tasks_path as _resolve_tasks_path
-from unsible.resolver import resolve_template_path as _resolve_template_path
-from unsible.resolving_context import ResolvingContext
-from unsible.rule import Rule
-from unsible.task_def import TaskDef
+    __slots__ = ("_get_ctx",)
+
+    def __init__(self, get_ctx: "Callable[[], ResolvingContext]"):
+        self._get_ctx = get_ctx
+
+    def __getitem__(self, key: str) -> Any:
+        # var["asd"] should return undefined, not crash
+        try:
+            return self._get_ctx()[key]
+        except KeyError:
+            return AnsibleUndefined(name=key)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._get_ctx()
+
+    def __iter__(self):
+        return iter(self._get_ctx())
+
+    def __len__(self) -> int:
+        return len(self._get_ctx())
+
 
 T = TypeVar("T")
 
@@ -161,14 +190,14 @@ class PlanContext:
             "groups": groups,
             "ansible_check_mode": check_mode,
             "ansible_managed": "Ansible managed",
-            "hostvars": {},
+            "hostvars": AnsibleHostvars(),
+            "vars": AnsibleVarsProxy(self._get_resolving_context),
             **extra_vars,
         }
 
         initial_scope = Scope(static_vars=initial_vars)
         self._scope_stack: list[Scope] = [initial_scope]
         self._runtime_var_registry: dict[str, RegisteredVar] = {
-            "vars": RegisteredVar(module=None, var_name="vars"),
             "ansible_kernel": RegisteredVar(module=None, var_name="ansible_kernel"),
         }
 
@@ -320,7 +349,11 @@ class PlanContext:
         return ctx
 
     def _render_template_str(self, template: str, context: Mapping[str, Any]) -> str:
-        return _render_template(self.jinja_env, template, context)
+        try:
+            return _render_template(self.jinja_env, template, context)
+        except UndefinedError:
+            print(f"UndefinedError rendering template: {template!r}")
+            raise
 
     def _make_lookup_function(self):
         def lookup(plugin: str, *args, **kwargs):

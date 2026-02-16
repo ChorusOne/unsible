@@ -14,7 +14,7 @@ from typing import Any, NotRequired, TypedDict
 import jinja2.filters as jinja_filters
 import jmespath
 import yaml
-from jinja2 import Environment, Undefined
+from jinja2 import Environment, Undefined, UndefinedError
 from packaging.version import Version as PEP440Version
 
 
@@ -26,7 +26,31 @@ class AnsibleUndefined(Undefined):
         return self
 
     def __str__(self):
-        return "AnsibleUndefined"
+        raise UndefinedError(f"Attempted to render undefined variable: {self._undefined_name!r}")
+
+
+class AnsibleHostvars:
+    """Injected as 'hostvars' during static analysis.
+    Absorbs arbitrary subscript/attr access so hostvars[host][key]
+    patterns don't produce AnsibleUndefined during rendering."""
+
+    def __getitem__(self, key):
+        return self
+
+    def __getattr__(self, name):
+        return self
+
+    def __str__(self):
+        return ""
+
+    def __bool__(self):
+        return True
+
+    def __iter__(self):
+        return iter(())
+
+    def __len__(self):
+        return 0
 
 
 class UnsibleOmit:
