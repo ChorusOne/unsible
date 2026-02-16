@@ -25,6 +25,9 @@ class AnsibleUndefined(Undefined):
     def __getitem__(self, key):
         return self
 
+    def __str__(self):
+        return "AnsibleUndefined"
+
 
 class UnsibleOmit:
     def __repr__(self):
