@@ -51,9 +51,14 @@ def resolve_role_dependencies(
             name_or_none = role_entry.get("name") or role_entry.get("role")
             if not name_or_none:
                 raise ValueError(f"Role entry must have 'name' or 'role' key: {role_entry}")
+            _ROLE_DIRECTIVE_KEYS = {"name", "role", "when", "tags", "become", "become_user", "vars"}
             role_name = name_or_none
             when_cond = role_entry.get("when")
-            metadata = {k: v for k, v in role_entry.items() if k not in ("name", "role", "when")}
+            role_vars = {k: v for k, v in role_entry.items() if k not in _ROLE_DIRECTIVE_KEYS}
+            metadata = {k: v for k, v in role_entry.items() if k in _ROLE_DIRECTIVE_KEYS - {"name", "role", "when"}}
+            if role_vars:
+                existing_vars = metadata.get("vars", {})
+                metadata[MarkedStr("vars", None, None)] = MarkedDict({**existing_vars, **role_vars}, None, None, ())
         else:
             raise ValueError(f"Invalid role entry: {role_entry}")
 
