@@ -4,13 +4,13 @@ import importlib.util
 import os
 import sys
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from typing import TYPE_CHECKING
 
 from unsible import builtin_rules
 from unsible.lints import LINT_REGISTRY
-from unsible.rule import Rule
+from unsible.rule import Rule, Severity
 
 if TYPE_CHECKING:
     from unsible.errors import Diagnostic
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 @dataclass(frozen=True, slots=True)
 class LintOverride:
     ignore_files: list[str]
+    promote_to_error: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +29,23 @@ class UnsibleConfig:
     disabled_lints: frozenset[str]
     overrides: dict[str, LintOverride]
     warning_filter: WarningFilter | None
+
+    def promote_diagnostic(self, diagnostic: Diagnostic) -> Diagnostic:
+        if diagnostic.severity is Severity.ERROR:
+            return diagnostic
+
+        rule_id = diagnostic.rule.id
+
+        should_promote = False
+        if rule_id in self.overrides and self.overrides[rule_id].promote_to_error:
+            should_promote = True
+        elif self.warning_filter is not None and self.warning_filter.should_promote_to_error(diagnostic):
+            should_promote = True
+
+        if should_promote:
+            return replace(diagnostic, rule=replace(diagnostic.rule, severity=Severity.ERROR))
+
+        return diagnostic
 
     def should_show(self, diagnostic: Diagnostic) -> bool:
         rule_id = diagnostic.rule.id
@@ -73,7 +91,7 @@ def load_config(path: str) -> UnsibleConfig:
 
     overrides: dict[str, LintOverride] = {}
     if "overrides" in data:
-        unknown_overrides = set(data["overrides"]) - set(LINT_REGISTRY)
+        unknown_overrides = set(data["overrides"]) - all_known_rules
         if unknown_overrides:
             raise ValueError(f"Unknown lint IDs in overrides: {', '.join(sorted(unknown_overrides))}")
         config_dir = os.path.dirname(os.path.abspath(path))
@@ -83,6 +101,7 @@ def load_config(path: str) -> UnsibleConfig:
                 ignore_files=[
                     os.path.normpath(os.path.join(config_dir, p)) if not os.path.isabs(p) else p for p in raw_patterns
                 ],
+                promote_to_error=override_data.get("promote_to_error", False),
             )
 
     warning_filter: WarningFilter | None = None
@@ -112,6 +131,10 @@ def _load_warning_filter(filter_path: str) -> WarningFilter:
     if not callable(getattr(obj, "should_show", None)):
         raise ValueError(
             f"Warning filter from {filter_path}: create_filter() must return an object with a should_show(diagnostic) -> bool method"
+        )
+    if not callable(getattr(obj, "should_promote_to_error", None)):
+        raise ValueError(
+            f"Warning filter from {filter_path}: create_filter() must return an object with a should_promote_to_error(diagnostic) -> bool method"
         )
     return obj
 

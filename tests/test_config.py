@@ -98,6 +98,8 @@ def test_warning_filter_loading(tmp_path):
         class _Filter:
             def should_show(self, diagnostic):
                 return "legacy" not in diagnostic.location.source_file
+            def should_promote_to_error(self, diagnostic):
+                return False
 
         def create_filter():
             return _Filter()
@@ -232,6 +234,8 @@ def test_should_show_with_warning_filter(tmp_path):
         class _Filter:
             def should_show(self, diagnostic):
                 return False
+            def should_promote_to_error(self, diagnostic):
+                return False
 
         def create_filter():
             return _Filter()
@@ -250,6 +254,8 @@ def test_should_show_override_takes_precedence_over_filter(tmp_path):
         class _Filter:
             def should_show(self, diagnostic):
                 return True
+            def should_promote_to_error(self, diagnostic):
+                return False
 
         def create_filter():
             return _Filter()
@@ -278,6 +284,135 @@ def test_resolver_with_filtered_lints():
     resolver_none = PlayResolver(".", [], [])
     _, diags_none = resolver_none.resolve(task_defs2)
     assert not any("remove the '{{ }}'" in d.message for d in diags_none)
+
+
+def test_warning_filter_missing_should_promote_to_error(tmp_path):
+    filter_py = tmp_path / "bad_filter.py"
+    filter_py.write_text(
+        textwrap.dedent("""\
+        class _Filter:
+            def should_show(self, diagnostic):
+                return True
+
+        def create_filter():
+            return _Filter()
+    """)
+    )
+    path = _write_toml(tmp_path, f'warning_filter = "{filter_py}"')
+    with pytest.raises(ValueError, match="should_promote_to_error"):
+        load_config(path)
+
+
+def test_promote_to_error_config(tmp_path):
+    path = _write_toml(
+        tmp_path,
+        """\
+        [overrides.no-jinja-when]
+        promote_to_error = true
+    """,
+    )
+    config = load_config(path)
+    diag = _make_diagnostic(rule_id="no-jinja-when")
+    promoted = config.promote_diagnostic(diag)
+    assert promoted.severity is Severity.ERROR
+    assert promoted.rule.id == "no-jinja-when"
+
+
+def test_promote_to_error_does_not_affect_other_rules(tmp_path):
+    path = _write_toml(
+        tmp_path,
+        """\
+        [overrides.no-jinja-when]
+        promote_to_error = true
+    """,
+    )
+    config = load_config(path)
+    diag = _make_diagnostic(rule_id="risky-octal")
+    promoted = config.promote_diagnostic(diag)
+    assert promoted.severity is Severity.WARNING
+
+
+def test_promote_to_error_noop_for_existing_errors():
+    rule = Rule(id="parse-error", severity=Severity.ERROR, description="test")
+    loc = TaskLocation(source_file="playbook.yml", task_module="debug")
+    diag = Diagnostic(message="test", rule=rule, location=loc)
+    promoted = DEFAULT_CONFIG.promote_diagnostic(diag)
+    assert promoted is diag
+
+
+def test_promote_to_error_via_warning_filter(tmp_path):
+    filter_py = tmp_path / "filter.py"
+    filter_py.write_text(
+        textwrap.dedent("""\
+        class _Filter:
+            def should_show(self, diagnostic):
+                return True
+            def should_promote_to_error(self, diagnostic):
+                return diagnostic.rule.id == "risky-octal"
+
+        def create_filter():
+            return _Filter()
+    """)
+    )
+    path = _write_toml(tmp_path, f'warning_filter = "{filter_py}"')
+    config = load_config(path)
+
+    diag_promote = _make_diagnostic(rule_id="risky-octal")
+    assert config.promote_diagnostic(diag_promote).severity is Severity.ERROR
+
+    diag_keep = _make_diagnostic(rule_id="no-jinja-when")
+    assert config.promote_diagnostic(diag_keep).severity is Severity.WARNING
+
+
+def test_promote_then_filter(tmp_path):
+    filter_py = tmp_path / "filter.py"
+    filter_py.write_text(
+        textwrap.dedent("""\
+        from unsible.rule import Severity
+
+        class _Filter:
+            def should_show(self, diagnostic):
+                return diagnostic.severity is not Severity.ERROR
+            def should_promote_to_error(self, diagnostic):
+                return diagnostic.rule.id == "risky-octal"
+
+        def create_filter():
+            return _Filter()
+    """)
+    )
+    path = _write_toml(tmp_path, f'warning_filter = "{filter_py}"')
+    config = load_config(path)
+
+    diag = _make_diagnostic(rule_id="risky-octal")
+    promoted = config.promote_diagnostic(diag)
+    assert promoted.severity is Severity.ERROR
+    assert config.should_show(promoted) is False
+
+
+def test_promote_to_error_config_overrides_take_priority_over_filter(tmp_path):
+    filter_py = tmp_path / "filter.py"
+    filter_py.write_text(
+        textwrap.dedent("""\
+        class _Filter:
+            def should_show(self, diagnostic):
+                return True
+            def should_promote_to_error(self, diagnostic):
+                return False
+
+        def create_filter():
+            return _Filter()
+    """)
+    )
+    toml_content = f"""\
+        warning_filter = "{filter_py}"
+        [overrides.no-jinja-when]
+        promote_to_error = true
+    """
+    path = _write_toml(tmp_path, toml_content)
+    config = load_config(path)
+    diag = _make_diagnostic(rule_id="no-jinja-when")
+    promoted = config.promote_diagnostic(diag)
+    assert promoted.severity is Severity.ERROR
 
 
 def test_list_lints_returns_all():

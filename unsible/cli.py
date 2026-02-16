@@ -102,6 +102,7 @@ def cmd_lint(args) -> None:
     warns = 0
     for play in parse_and_lint_playbooks(args.playbook, lints):
         for w in play.lint_warnings:
+            w = config.promote_diagnostic(w)
             if w not in seen and config.should_show(w):
                 seen.add(w)
                 print(formatter(w))
@@ -128,6 +129,7 @@ def cmd_eval(args) -> None:
     for play in parse_and_lint_playbooks(args.playbook, lints):
         plays.append(play)
         for w in play.lint_warnings:
+            w = config.promote_diagnostic(w)
             if w not in seen_diagnostics and config.should_show(w):
                 seen_diagnostics.add(w)
                 print(formatter(w), flush=True)
@@ -214,22 +216,30 @@ def cmd_eval(args) -> None:
                     for task in result.value.tasks:
                         success_count += 1
                     for w in result.value.warnings:
+                        w = config.promote_diagnostic(w)
                         if w in seen_diagnostics:
                             continue
                         if not config.should_show(w):
                             continue
                         seen_diagnostics.add(w)
                         if w.rule is not builtin_rules.NOT_IMPLEMENTED:
-                            warning_count += 1
+                            if w.severity is Severity.ERROR:
+                                failure_count += 1
+                            else:
+                                warning_count += 1
                             print(formatter(replace(w, host=validation.host)))
 
         for w in check_play_unused_vars(
             prepared.parsed_tasks, prepared.play_handlers, per_host_used, per_host_registered
         ):
+            w = config.promote_diagnostic(w)
             if w in seen_diagnostics or not config.should_show(w):
                 continue
             seen_diagnostics.add(w)
-            warning_count += 1
+            if w.severity is Severity.ERROR:
+                failure_count += 1
+            else:
+                warning_count += 1
             print(formatter(w))
 
     if not quiet:
