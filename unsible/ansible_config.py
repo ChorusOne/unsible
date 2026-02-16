@@ -1,7 +1,25 @@
 import configparser
 import functools
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+from unsible.inventory import HashBehaviour
+
+
+@dataclass(frozen=True, slots=True)
+class AnsibleConfig:
+    hash_behaviour: HashBehaviour
+    raw: dict[str, str]
+
+    @staticmethod
+    def from_playbook_dir(playbook_dir: str) -> "AnsibleConfig":
+        cfg_path = find_ansible_cfg(playbook_dir)
+        if not cfg_path:
+            return AnsibleConfig(hash_behaviour=HashBehaviour.REPLACE, raw={})
+        raw = parse_ansible_cfg(cfg_path)
+        hb = HashBehaviour.MERGE if raw.get("hash_behaviour") == "merge" else HashBehaviour.REPLACE
+        return AnsibleConfig(hash_behaviour=hb, raw=raw)
 
 
 def find_ansible_cfg(start_path: str) -> Optional[Path]:

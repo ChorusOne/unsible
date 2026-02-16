@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from unsible.ansible_config import find_ansible_cfg, parse_ansible_cfg
+from unsible.ansible_config import AnsibleConfig
 from unsible.inventory import HashBehaviour, _merge_vars
 from unsible.marked_yaml import (
     MarkedDict,
@@ -108,7 +108,7 @@ class Play:
     import_context: tuple[ImportEntry, ...] = ()
 
     @staticmethod
-    def from_dict(play_dict: dict, playbook_dir: str, playbook_filename: str) -> "Play":
+    def from_dict(play_dict: dict, playbook_dir: str, playbook_filename: str, hash_behaviour: HashBehaviour) -> "Play":
         name = play_dict.get("name")
 
         host_pattern = play_dict.get("hosts", [])
@@ -118,13 +118,6 @@ class Play:
             hosts = host_pattern
         else:
             hosts = []
-
-        cfg_path = find_ansible_cfg(playbook_dir)
-        hash_behaviour = HashBehaviour.REPLACE
-        if cfg_path:
-            cfg = parse_ansible_cfg(cfg_path)
-            if "hash_behaviour" in cfg and cfg["hash_behaviour"] == "merge":
-                hash_behaviour = HashBehaviour.MERGE
 
         role_defaults_merged: dict[str, Any] = {}
         vars_over_defaults: dict[str, Any] = {}
@@ -314,62 +307,65 @@ def load_role_vars(role_name: str, playbook_dir: str = ".") -> dict:
     return {}
 
 
-def parse_playbook(pb_path: str, _seen: frozenset[str] | None = None) -> list[Play]:
+def parse_playbook(pb_path: str) -> list[Play]:
     abs_path = os.path.abspath(pb_path)
-    if _seen is None:
-        _seen = frozenset()
-    if abs_path in _seen:
+    playbook_dir = os.path.dirname(abs_path)
+    cfg = AnsibleConfig.from_playbook_dir(playbook_dir)
+    return _parse_playbook_recursive(abs_path, cfg, frozenset())
+
+
+def _resolve_import(
+    play_dict: MarkedDict,
+    playbook_dir: str,
+    playbook_filename: str,
+    cfg: AnsibleConfig,
+    seen: frozenset[str],
+) -> list[Play]:
+    imported_path = play_dict.get("import_playbook") or play_dict.get("ansible.builtin.import_playbook")
+    resolved = os.path.join(playbook_dir, str(imported_path))
+    if not os.path.exists(resolved):
+        raise FileNotFoundError(f"Imported playbook not found: {resolved}")
+
+    imported_plays = _parse_playbook_recursive(resolved, cfg, seen)
+    entry = ImportEntry(
+        source_file=playbook_filename,
+        line=play_dict.mark.line if play_dict.mark else None,
+        name=play_dict.get("name"),
+    )
+
+    import_vars = play_dict.get("vars", {})
+    if import_vars:
+        hb = cfg.hash_behaviour
+        return [
+            replace(
+                play,
+                vars=_merge_vars(play.vars, import_vars, hb),
+                vars_over_defaults=_merge_vars(play.vars_over_defaults, import_vars, hb),
+                import_context=(entry,) + play.import_context,
+            )
+            for play in imported_plays
+        ]
+
+    return [replace(play, import_context=(entry,) + play.import_context) for play in imported_plays]
+
+
+def _parse_playbook_recursive(abs_path: str, cfg: AnsibleConfig, seen: frozenset[str]) -> list[Play]:
+    if abs_path in seen:
         raise ValueError(f"Circular import_playbook detected: {abs_path}")
-    _seen = _seen | {abs_path}
+    seen = seen | {abs_path}
 
     playbook_dir = os.path.dirname(abs_path)
     playbook_filename = abs_path
 
     plays_list = []
 
-    playbooks = load_yaml_file_all(pb_path)
-
-    for doc in playbooks:
-        if isinstance(doc, list):
-            play_dicts = doc
-        else:
-            play_dicts = [doc]
+    for doc in load_yaml_file_all(abs_path):
+        play_dicts = doc if isinstance(doc, list) else [doc]
 
         for play_dict in play_dicts:
-            imported_path = play_dict.get("import_playbook") or play_dict.get("ansible.builtin.import_playbook")
-            if imported_path is not None:
-                resolved = os.path.join(playbook_dir, str(imported_path))
-                if not os.path.exists(resolved):
-                    raise FileNotFoundError(f"Imported playbook not found: {resolved}")
-                import_vars = play_dict.get("vars", {})
-                imported_plays = parse_playbook(resolved, _seen)
-                entry = ImportEntry(
-                    source_file=playbook_filename,
-                    line=play_dict.mark.line if play_dict.mark else None,
-                    name=play_dict.get("name"),
-                )
-                if import_vars:
-                    cfg_path = find_ansible_cfg(playbook_dir)
-                    hb = HashBehaviour.REPLACE
-                    if cfg_path:
-                        cfg = parse_ansible_cfg(cfg_path)
-                        if cfg.get("hash_behaviour") == "merge":
-                            hb = HashBehaviour.MERGE
-                    for play in imported_plays:
-                        plays_list.append(
-                            replace(
-                                play,
-                                vars=_merge_vars(play.vars, import_vars, hb),
-                                vars_over_defaults=_merge_vars(play.vars_over_defaults, import_vars, hb),
-                                import_context=(entry,) + play.import_context,
-                            )
-                        )
-                else:
-                    for play in imported_plays:
-                        plays_list.append(replace(play, import_context=(entry,) + play.import_context))
-                continue
-
-            play = Play.from_dict(play_dict, playbook_dir, playbook_filename)
-            plays_list.append(play)
+            if play_dict.get("import_playbook") or play_dict.get("ansible.builtin.import_playbook"):
+                plays_list.extend(_resolve_import(play_dict, playbook_dir, playbook_filename, cfg, seen))
+            else:
+                plays_list.append(Play.from_dict(play_dict, playbook_dir, playbook_filename, cfg.hash_behaviour))
 
     return plays_list
