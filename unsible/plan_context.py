@@ -1,4 +1,5 @@
 import functools
+import glob as globmod
 import os
 import sys
 from collections.abc import Iterator, Mapping
@@ -301,6 +302,9 @@ class PlanContext:
     def resolve_vars_path(self, src: str) -> Path | None:
         return _resolve_vars_path(src, self.playbook_dir, self.role)
 
+    def resolve_fileglob(self, pattern: str) -> list[str]:
+        return _resolve_fileglob(pattern, self.playbook_dir, self.role)
+
     def resolve_tasks_path(self, src: str) -> Path | None:
         return _resolve_tasks_path(src, self.playbook_dir, self.role, self.source_file)
 
@@ -470,3 +474,22 @@ def _resolve_vars_path(src: str, playbook_dir: str, role: str | None) -> Path | 
             return Path(candidate)
 
     return None
+
+
+def _resolve_fileglob(pattern: str, playbook_dir: str, role: str | None) -> list[str]:
+    if os.path.isabs(pattern):
+        return sorted(globmod.glob(pattern))
+
+    roots: list[str] = []
+    if role:
+        role_base = find_role_base(playbook_dir)
+        if role_base:
+            roots.append(os.path.join(role_base, role, "files"))
+    roots.append(os.path.join(playbook_dir, "files"))
+    roots.append(playbook_dir)
+
+    for root in roots:
+        matches = sorted(globmod.glob(os.path.join(root, pattern)))
+        if matches:
+            return matches
+    return []

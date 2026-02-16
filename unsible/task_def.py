@@ -42,12 +42,14 @@ NON_MODULE_KEYS = {
     "delay",
     "no_log",
     "run_once",
+    "with_fileglob",
     "with_first_found",
     "with_items",
     "with_dict",
     "with_list",
     "ignore_errors",
     "become",
+    "become_user",
     "vars",
     "when",
 }
@@ -65,6 +67,7 @@ class TaskDefBase:
     loop: "AnalyzedLoop" = None
     loop_var: str = "item"
     first_found: "list[AnalyzedValue] | None" = None
+    fileglob: "AnalyzedValue | None" = None
     check_mode: bool | None = None
     notify: "list[AnalyzedValue]" = field(default_factory=list)
 
@@ -279,6 +282,13 @@ def _extract_base_fields(raw: RawTask) -> dict[str, Any]:
         raw_candidates = task_dict["with_first_found"]
         first_found = [AnalyzedValue.from_string(c) if isinstance(c, str) else c for c in raw_candidates]
 
+    fileglob = None
+    if "with_fileglob" in task_dict:
+        raw_glob = task_dict["with_fileglob"]
+        if isinstance(raw_glob, list):
+            raw_glob = raw_glob[0]
+        fileglob = AnalyzedValue.from_string(raw_glob) if isinstance(raw_glob, str) else raw_glob
+
     notify_raw = task_dict.get("notify")
     notify: list[AnalyzedValue] = []
     if notify_raw:
@@ -301,6 +311,7 @@ def _extract_base_fields(raw: RawTask) -> dict[str, Any]:
         "loop": analyze_loop(loop),
         "loop_var": loop_var,
         "first_found": first_found,
+        "fileglob": fileglob,
         "check_mode": task_dict.get("check_mode"),
         "notify": notify,
         "_raw_dict": task_dict,
@@ -316,12 +327,12 @@ def parse_task_def(raw: RawTask) -> TaskDef:
         raise ValueError(f"Could not determine module type from task: {task_dict}")
     if len(modules) > 1:
         names = ", ".join(m[0] for m in modules)
-        raise ValueError(f"Task has multiple modules: {names}")
+        raise ValueError(f"Task has multiple modules: {names}: {raw}")
 
     module, module_key = modules[0]
 
     if module == "block":
-        loop_keys = {"loop", "with_items", "with_list", "with_dict", "with_first_found"}
+        loop_keys = {"loop", "with_items", "with_list", "with_dict", "with_first_found", "with_fileglob"}
         found_loop_keys = loop_keys & set(task_dict.keys())
         if found_loop_keys:
             key = next(iter(found_loop_keys))

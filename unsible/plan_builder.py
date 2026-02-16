@@ -231,6 +231,13 @@ class PlanBuilder:
     def process_task_def(self, task_def: TaskDef) -> Result[list[ResolvedTask]]:
         self.ctx.current_task_def = task_def
 
+        if task_def.fileglob:
+            with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
+                fg_result = self._resolve_fileglob(task_def)
+            if isinstance(fg_result, Err):
+                return fg_result
+            task_def = replace(task_def, loop=StaticLoop(items=fg_result.value), fileglob=None)
+
         has_loop = task_def.loop is not None
 
         first_found_vars: dict[str, Any] = {}
@@ -347,6 +354,23 @@ class PlanBuilder:
                 task_def,
             )
         )
+
+    def _resolve_fileglob(self, task_def: TaskDef) -> Result[list[str]]:
+        assert task_def.fileglob is not None
+        eval_result = self._evaluate_template(task_def.fileglob, task_def)
+        if isinstance(eval_result, Err):
+            return eval_result
+
+        match eval_result.value:
+            case RuntimeTemplate() as rt:
+                self.warn(
+                    f"with_fileglob pattern is runtime-dependent: {rt.raw}",
+                    builtin_rules.NOT_IMPLEMENTED,
+                    task_def,
+                )
+                return Ok([])
+            case Static(value=pattern):
+                return Ok(self.ctx.resolve_fileglob(str(pattern)))
 
     def _evaluate_condition_and_execute(
         self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"

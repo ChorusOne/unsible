@@ -1603,3 +1603,54 @@ def test_transitive_template_with_all_vars_defined_succeeds():
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok)
     assert "1.0.0-alpine" in result.value.tasks[0].args._raw_params
+
+
+def test_with_fileglob_matches_files(tmp_path):
+    files_dir = tmp_path / "files"
+    files_dir.mkdir()
+    (files_dir / "a.conf").write_text("a")
+    (files_dir / "b.conf").write_text("b")
+    (files_dir / "c.txt").write_text("c")
+
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    tasks = [{"copy": {"src": "{{ item }}", "dest": "/etc/"}, "with_fileglob": "*.conf"}]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok), f"Build failed: {result.error.message if isinstance(result, Err) else ''}"
+    assert len(result.value.tasks) == 2
+
+
+def test_with_fileglob_no_matches(tmp_path):
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    tasks = [{"copy": {"src": "{{ item }}", "dest": "/etc/"}, "with_fileglob": "*.conf"}]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert len(result.value.tasks) == 0
+
+
+def test_with_fileglob_in_role(tmp_path):
+    role_files = tmp_path / "roles" / "myrole" / "files"
+    role_files.mkdir(parents=True)
+    (role_files / "x.yml").write_text("x")
+    (role_files / "y.yml").write_text("y")
+
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    tasks = [{"_role": "myrole", "copy": {"src": "{{ item }}", "dest": "/etc/"}, "with_fileglob": "*.yml"}]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok), f"Build failed: {result.error.message if isinstance(result, Err) else ''}"
+    assert len(result.value.tasks) == 2
+
+
+def test_with_fileglob_as_list(tmp_path):
+    files_dir = tmp_path / "files"
+    files_dir.mkdir()
+    (files_dir / "one.cfg").write_text("1")
+
+    builder = make_builder("localhost", {}, {}, str(tmp_path), {}, False, {}, frozenset(), [], ".")
+    tasks = [{"copy": {"src": "{{ item }}", "dest": "/etc/"}, "with_fileglob": ["*.cfg"]}]
+
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert len(result.value.tasks) == 1
