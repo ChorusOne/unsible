@@ -67,12 +67,49 @@ class ResolvingContext(Mapping[str, Any]):
         if key not in self._raw:
             raise KeyError(key)
         raw = self._raw[key]
-        # Dict/list values are always concrete — skip _resolve_nested.
-        # Validation only needs to know Unresolved vs RuntimeTemplate vs concrete,
-        # and dict/list can never be Unresolved or RuntimeTemplate.
         if isinstance(raw, (dict, list)):
             return raw
         return self[key]
+
+    def is_effectively_unresolved(self, key: str) -> bool:
+        raw = self.resolve_for_validation(key)
+        if isinstance(raw, Unresolved):
+            return True
+        if isinstance(raw, (dict, list)) and self.find_missing_in_nested(key, raw):
+            return True
+        return False
+
+    def find_missing_in_nested(self, key: str, value: Any) -> list[Unresolved]:
+        return self._find_missing_in_nested(value, key)
+
+    def _find_missing_in_nested(self, value: Any, path: str) -> list[Unresolved]:
+        if isinstance(value, str):
+            if "{{" not in value and "{%" not in value:
+                return []
+            analyzed = AnalyzedValue.from_string(value)
+            if not analyzed.analysis.has_templates:
+                return []
+            runtime_names = frozenset(self._runtime_var_registry)
+            if analyzed.analysis.uses_runtime_vars(runtime_names):
+                return []
+            if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
+                return []
+            required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
+            missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
+            if missing:
+                return [Unresolved(var=path, template=value, missing=missing)]
+            return []
+        elif isinstance(value, dict):
+            results: list[Unresolved] = []
+            for k, v in value.items():
+                results.extend(self._find_missing_in_nested(v, f"{path}.{k}"))
+            return results
+        elif isinstance(value, list):
+            results = []
+            for i, item in enumerate(value):
+                results.extend(self._find_missing_in_nested(item, f"{path}[{i}]"))
+            return results
+        return []
 
     def _resolve(self, key: str, value: Any) -> Any:
         if isinstance(value, RuntimeTemplate):

@@ -42,7 +42,9 @@ class Unresolved:
         return frozenset(result)
 
     def notes(self) -> list[str]:
-        out: list[str] = [f"'{self.var}' expands to `{self.template}`"]
+        out: list[str] = []
+        if self.template:
+            out.append(f"'{self.var}' expands to `{self.template}`")
         for m in sorted(self.missing):
             out.append(f"'{m}' is undefined")
         for dep in self.deps:
@@ -334,26 +336,6 @@ def _analyze_ast(ast) -> _AstInfo:
     )
 
 
-def _find_undefined_vars(
-    analysis: "TemplateAnalysis", context: Mapping[str, Any], known_vars: frozenset[str], evaluate_branches: bool
-) -> tuple[frozenset[str], frozenset[str]]:
-    # Fast path: only checks top-level missing vars (not in context at all).
-    # Transitive failures (defined but Unresolved) are caught in _validate_template_vars.
-    candidate = analysis.all_vars - analysis.optional_vars - known_vars
-    if not candidate:
-        return analysis.optional_vars, frozenset()
-
-    undefined = frozenset(v for v in candidate if v not in context)
-
-    if undefined and evaluate_branches and analysis.has_conditionals:
-        all_optional = analysis.optional_vars | _find_optional_vars_if(analysis.ast, context)
-        candidate = analysis.all_vars - all_optional - known_vars
-        undefined = frozenset(v for v in candidate if v not in context)
-        return all_optional, undefined
-
-    return analysis.optional_vars, undefined
-
-
 @functools.cache
 def _extract_var_names_from_node(node) -> frozenset[str]:
     var_names = set()
@@ -443,6 +425,18 @@ class InvalidFieldDiagnostic(RawDiagnostic):
     chain: tuple[SourcePosition, ...] = ()
 
 
+def _unresolved_diagnostic(unresolved: list[Unresolved]) -> UndefinedVarDiagnostic:
+    all_direct = frozenset(u.var for u in unresolved)
+    all_undefined = frozenset().union(*(u.all_undefined() for u in unresolved))
+    notes: list[str] = []
+    for u in unresolved:
+        notes.extend(u.notes())
+    var_list = ", ".join(f"'{v}'" for v in sorted(all_direct))
+    undef_list = ", ".join(f"'{v}'" for v in sorted(all_undefined))
+    msg = f"Could not resolve {var_list}: {undef_list} undefined"
+    return UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, all_direct, tuple(notes))
+
+
 def _validate_template_vars(
     analysis: TemplateAnalysis,
     context: "ResolvingContext",
@@ -451,45 +445,46 @@ def _validate_template_vars(
     evaluate_branches: bool,
     undefined_msg: str = "Undefined variables",
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None, bool]:
-    # Fast path, finds vars not in context.
-    # There's no guarantee the found vars (top-level) are _resolvable
-    optional_vars, undefined_vars = _find_undefined_vars(analysis, context, known_vars, evaluate_branches)
+    optional_vars = analysis.optional_vars
+    candidate = analysis.all_vars - optional_vars - known_vars
 
-    if undefined_vars:
-        fvars = frozenset(undefined_vars)
-        msg = f"{undefined_msg}: {sorted(undefined_vars)}"
-        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars), False
-
-    required_vars = analysis.all_vars - optional_vars
+    undefined: set[str] = set()
     unresolved: list[Unresolved] = []
     resolved_vars: dict[str, Any] = {}
     has_runtime_dep = False
-    for var in required_vars:
-        if var in context:
-            resolved = context.resolve_for_validation(var)
-            if isinstance(resolved, Unresolved):
-                unresolved.append(resolved)
-            elif isinstance(resolved, RuntimeTemplate):
-                has_runtime_dep = True
-            else:
-                resolved_vars[var] = resolved
+    for var in candidate:
+        if var not in context:
+            undefined.add(var)
+            continue
+        resolved = context.resolve_for_validation(var)
+        if isinstance(resolved, Unresolved):
+            unresolved.append(resolved)
+        elif isinstance(resolved, RuntimeTemplate):
+            has_runtime_dep = True
+        else:
+            resolved_vars[var] = resolved
 
-    # Branch analysis is expensive, so only run it when we actually hit unresolved vars
-    if unresolved and evaluate_branches and analysis.has_conditionals:
+    accessed_var_names = {a.var_name for a in analysis.var_accesses}
+    for var, value in resolved_vars.items():
+        if isinstance(value, (dict, list)) and var not in accessed_var_names:
+            bad_leaves = context.find_missing_in_nested(var, value)
+            if bad_leaves:
+                unresolved.append(Unresolved(var=var, template="", deps=tuple(bad_leaves)))
+
+    # Branch analysis is expensive, so only run it when we actually hit problems
+    if (undefined or unresolved) and evaluate_branches and analysis.has_conditionals:
         branch_optional = _find_optional_vars_if(analysis.ast, context)
+        undefined -= branch_optional
         unresolved = [u for u in unresolved if u.var not in branch_optional]
         optional_vars = optional_vars | branch_optional
 
+    if undefined:
+        fvars = frozenset(undefined)
+        msg = f"{undefined_msg}: {sorted(undefined)}"
+        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, fvars), False
+
     if unresolved:
-        all_direct = frozenset(u.var for u in unresolved)
-        all_undefined = frozenset().union(*(u.all_undefined() for u in unresolved))
-        notes: list[str] = []
-        for u in unresolved:
-            notes.extend(u.notes())
-        var_list = ", ".join(f"'{v}'" for v in sorted(all_direct))
-        undef_list = ", ".join(f"'{v}'" for v in sorted(all_undefined))
-        msg = f"Could not resolve {var_list}: {undef_list} undefined"
-        return [], UndefinedVarDiagnostic(msg, builtin_rules.UNDEFINED_VARIABLE, all_direct, tuple(notes)), False
+        return [], _unresolved_diagnostic(unresolved), False
 
     warnings, error = _validate_accesses(analysis, optional_vars, context, runtime_var_registry, resolved_vars)
     return warnings, error, has_runtime_dep
@@ -515,7 +510,7 @@ def _validate_accesses(
             field_warnings, error = _validate_field_access(reg_var, access.positions)
             warnings.extend(field_warnings)
         elif access.var_name in resolved_vars:
-            error = _validate_static_field_access(access.positions, resolved_vars[access.var_name])
+            error = _validate_static_field_access(access.positions, resolved_vars[access.var_name], context)
 
         if error:
             if unreachable is None:
@@ -661,8 +656,21 @@ class AnalyzedCondition:
         if not is_runtime:
             compiled_expr = self.compiled_expression
             assert compiled_expr is not None, f"Failed to compile expression: {self.raw}"
+
+            eval_context: Mapping[str, Any] = jinja_context
+            from unsible.resolving_context import ResolvingContext as _RC
+
+            if self.analysis.optional_vars and isinstance(jinja_context, _RC):
+                exclude = {
+                    v
+                    for v in self.analysis.optional_vars
+                    if v in jinja_context and jinja_context.is_effectively_unresolved(v)
+                }
+                if exclude:
+                    eval_context = {k: v for k, v in jinja_context.items() if k not in exclude}
+
             try:
-                result = _eval_compiled_expression(jinja_env, compiled_expr, jinja_context)
+                result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)
             except (TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
@@ -987,8 +995,10 @@ _LIST_METHODS = frozenset(
 
 
 def _validate_static_field_access(
-    positions: tuple[SourcePosition, ...], root_value: Any
-) -> InvalidFieldDiagnostic | None:
+    positions: tuple[SourcePosition, ...],
+    root_value: Any,
+    context: "Mapping[str, Any] | None" = None,
+) -> RawDiagnostic | None:
     if len(positions) < 2:
         return None
 
@@ -1020,6 +1030,14 @@ def _validate_static_field_access(
             return InvalidFieldDiagnostic(msg, builtin_rules.INVALID_FIELD, chain)
         else:
             return None
+
+    from unsible.resolving_context import ResolvingContext as _RC
+
+    if isinstance(context, _RC) and isinstance(current, (str, dict, list)):
+        dotted = ".".join(p.name for p in positions)
+        bad_leaves = context.find_missing_in_nested(dotted, current)
+        if bad_leaves:
+            return _unresolved_diagnostic([Unresolved(var=dotted, template="", deps=tuple(bad_leaves))])
 
     return None
 
@@ -1284,9 +1302,12 @@ def _try_evaluate_condition_node(test_node, context: Mapping[str, Any], jinja_en
     # should be treated as undefined so the `is defined` test returns False
     eval_context: Mapping[str, Any] = context
     if optional_vars:
-        unresolved_vars = {v for v in optional_vars if v in context and isinstance(context[v], Unresolved)}
-        if unresolved_vars:
-            eval_context = {k: v for k, v in context.items() if k not in unresolved_vars}
+        from unsible.resolving_context import ResolvingContext as _RC
+
+        if isinstance(context, _RC):
+            exclude = {v for v in optional_vars if v in context and context.is_effectively_unresolved(v)}
+            if exclude:
+                eval_context = {k: v for k, v in context.items() if k not in exclude}
 
     result = _eval_node(test_node, jinja_env, eval_context)
     if isinstance(result, Unresolved):
