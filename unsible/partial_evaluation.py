@@ -553,15 +553,17 @@ def _validate_template_vars(
     known_vars: frozenset[str],
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
+    safe_lookup_names: frozenset[str] = frozenset(),
     undefined_msg: str = "Undefined variables",
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None, bool]:
+    is_runtime = analysis.uses_runtime_vars(known_vars) or analysis.uses_runtime_lookups(safe_lookup_names)
+
     optional_vars = analysis.optional_vars
     candidate = analysis.all_vars - optional_vars - known_vars
 
     undefined: set[str] = set()
     unresolved: list[Unresolved] = []
     resolved_vars: dict[str, Any] = {}
-    has_runtime_dep = False
     for var in candidate:
         if var not in context:
             undefined.add(var)
@@ -569,11 +571,11 @@ def _validate_template_vars(
         resolved = context.resolve_for_validation(var)
         if isinstance(resolved, Unresolved):
             if resolved.render_error is not None:
-                has_runtime_dep = True
+                is_runtime = True
             else:
                 unresolved.append(resolved)
         elif isinstance(resolved, RuntimeTemplate):
-            has_runtime_dep = True
+            is_runtime = True
         else:
             resolved_vars[var] = resolved
 
@@ -600,7 +602,7 @@ def _validate_template_vars(
         return [], _unresolved_diagnostic(unresolved), False
 
     warnings, error = _validate_accesses(analysis, optional_vars, context, runtime_var_registry, resolved_vars)
-    return warnings, error, has_runtime_dep
+    return warnings, error, is_runtime
 
 
 def _validate_accesses(
@@ -792,18 +794,14 @@ class AnalyzedValue:
         if not self.analysis.has_templates:
             return Evaluation(Static(self.raw), tuple(warnings))
 
-        val_warnings, val_error, has_runtime_dep = _validate_template_vars(
-            self.analysis, jinja_context, runtime_var_names, runtime_var_registry, evaluate_branches
+        val_warnings, val_error, is_runtime = _validate_template_vars(
+            self.analysis, jinja_context, runtime_var_names, runtime_var_registry, evaluate_branches, safe_lookup_names
         )
         warnings.extend(val_warnings)
         if val_error:
             return Evaluation(EvalError(val_error), tuple(warnings))
 
-        if (
-            has_runtime_dep
-            or self.analysis.uses_runtime_vars(runtime_var_names)
-            or self.analysis.uses_runtime_lookups(safe_lookup_names)
-        ):
+        if is_runtime:
             return Evaluation(RuntimeTemplate(raw=self.raw), tuple(warnings))
 
         nested = self.analysis.all_vars
@@ -865,23 +863,18 @@ class AnalyzedCondition:
 
         assert self.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
 
-        val_warnings, val_error, has_runtime_dep = _validate_template_vars(
+        val_warnings, val_error, is_runtime = _validate_template_vars(
             self.analysis,
             jinja_context,
             runtime_var_names,
             runtime_var_registry,
             evaluate_branches,
+            safe_lookup_names,
             undefined_msg="Undefined variables in when clause",
         )
         warnings.extend(val_warnings)
         if val_error:
             return Evaluation(EvalError(val_error), tuple(warnings))
-
-        is_runtime = (
-            has_runtime_dep
-            or self.analysis.uses_runtime_vars(runtime_var_names)
-            or self.analysis.uses_runtime_lookups(safe_lookup_names)
-        )
 
         if not is_runtime:
             compiled_expr = self.compiled_expression
