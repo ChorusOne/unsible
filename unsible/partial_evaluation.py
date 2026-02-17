@@ -564,7 +564,10 @@ def _validate_template_vars(
             has_runtime_dep = True
             continue
         if isinstance(resolved, Unresolved):
-            unresolved.append(resolved)
+            if resolved.render_error is not None:
+                has_runtime_dep = True
+            else:
+                unresolved.append(resolved)
         elif isinstance(resolved, RuntimeTemplate):
             has_runtime_dep = True
         else:

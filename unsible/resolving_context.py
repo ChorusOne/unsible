@@ -113,6 +113,42 @@ class ResolvingContext(Mapping[str, Any]):
             return results
         return []
 
+    def _resolve_str(self, key: str, value: str) -> Any:
+        analyzed = AnalyzedValue.from_string(value)
+        if not analyzed.analysis.has_templates:
+            return value
+
+        runtime_names = frozenset(self._runtime_var_registry)
+        if analyzed.analysis.uses_runtime_vars(runtime_names):
+            return RuntimeTemplate(raw=value)
+        if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
+            return RuntimeTemplate(raw=value)
+
+        required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
+        missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
+        if missing:
+            return Unresolved(var=key, template=value, missing=missing)
+
+        unresolved_deps: list[Unresolved] = []
+        for var in required:
+            try:
+                dep = self[var]
+            except (KeyError, ValueError):
+                return Unresolved(var=key, template=value, missing=frozenset({var}))
+            if isinstance(dep, Unresolved):
+                unresolved_deps.append(dep)
+            elif isinstance(dep, RuntimeTemplate):
+                return RuntimeTemplate(raw=value)
+        if unresolved_deps:
+            return Unresolved(var=key, template=value, deps=tuple(unresolved_deps))
+
+        try:
+            if analyzed.compiled_expression is not None:
+                return _eval_compiled_expression(self._jinja_env, analyzed.compiled_expression, self)
+            return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
+        except (UndefinedError, TypeError, ValueError, AttributeError) as e:
+            return Unresolved(var=key, template=value, missing=frozenset(), render_error=e)
+
     def _resolve(self, key: str, value: Any) -> Any:
         if isinstance(value, RuntimeTemplate):
             return value
@@ -129,34 +165,7 @@ class ResolvingContext(Mapping[str, Any]):
 
         self._resolving.add(key)
         try:
-            analyzed = AnalyzedValue.from_string(value)
-            if not analyzed.analysis.has_templates:
-                return value
-
-            runtime_names = frozenset(self._runtime_var_registry)
-            if analyzed.analysis.uses_runtime_vars(runtime_names):
-                return RuntimeTemplate(raw=value)
-            if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
-                return RuntimeTemplate(raw=value)
-
-            required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
-            missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
-            if missing:
-                return Unresolved(var=key, template=value, missing=missing)
-
-            unresolved_deps: list[Unresolved] = []
-            for var in required:
-                dep = self[var]
-                if isinstance(dep, Unresolved):
-                    unresolved_deps.append(dep)
-                elif isinstance(dep, RuntimeTemplate):
-                    return RuntimeTemplate(raw=value)
-            if unresolved_deps:
-                return Unresolved(var=key, template=value, deps=tuple(unresolved_deps))
-
-            if analyzed.compiled_expression is not None:
-                return _eval_compiled_expression(self._jinja_env, analyzed.compiled_expression, self)
-            return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
+            return self._resolve_str(key, value)
         finally:
             self._resolving.discard(key)
 
@@ -164,39 +173,7 @@ class ResolvingContext(Mapping[str, Any]):
         if isinstance(value, str):
             if "{{" not in value and "{%" not in value:
                 return value
-
-            analyzed = AnalyzedValue.from_string(value)
-            if not analyzed.analysis.has_templates:
-                return value
-
-            runtime_names = frozenset(self._runtime_var_registry)
-            if analyzed.analysis.uses_runtime_vars(runtime_names):
-                return value
-            if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
-                return value
-
-            required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
-            missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
-            if missing:
-                return Unresolved(var=path, template=value, missing=missing)
-
-            unresolved_deps: list[Unresolved] = []
-            for var in required:
-                try:
-                    dep = self[var]
-                except (KeyError, ValueError):
-                    return Unresolved(var=path, template=value, missing=frozenset({var}))
-                if isinstance(dep, Unresolved):
-                    unresolved_deps.append(dep)
-                elif isinstance(dep, RuntimeTemplate):
-                    return RuntimeTemplate(raw=value)
-            if unresolved_deps:
-                return Unresolved(var=path, template=value, deps=tuple(unresolved_deps))
-
-            try:
-                return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
-            except (UndefinedError, TypeError, ValueError, AttributeError) as e:
-                return Unresolved(var=path, template=value, missing=frozenset(), render_error=e)
+            return self._resolve_str(path, value)
 
         elif isinstance(value, dict):
             dict_changed = False
