@@ -247,6 +247,37 @@ class PlanBuilder:
                 return ff_result
             first_found_vars = {task_def.loop_var: ff_result.value}
 
+        analyzed_when = task_def.when
+
+        # Pre-evaluate when: conditions that don't depend on task vars or the
+        # loop var. If any is provably False, skip before evaluating vars:
+        # (vars: is evaluated before when: because task vars are in scope for
+        # when:, but vars may reference things that only exist when the task
+        # runs — e.g. a registered var from a sibling also skipped by the same
+        # block-level when:.)
+        if isinstance(analyzed_when, list) and not isinstance(task_def, BlockTaskDef):
+            deferred_vars: frozenset[str] = frozenset(task_def.vars) if task_def.vars else frozenset()
+            if has_loop:
+                deferred_vars = deferred_vars | {task_def.loop_var}
+
+            with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
+                for condition in analyzed_when:
+                    if condition is False:
+                        return Ok([])
+                    if not isinstance(condition, AnalyzedCondition):
+                        continue
+                    if condition.analysis.all_vars & deferred_vars:
+                        continue
+                    cond_result = self._evaluate_condition([condition], task_def)
+                    if isinstance(cond_result, Err):
+                        return cond_result
+                    if isinstance(cond_result.value, Static) and cond_result.value.value is False:
+                        if task_def.register:
+                            self.ctx.register_static_var_global(task_def.register, {"skipped": True, "changed": False})
+                        return Ok([])
+        elif analyzed_when is False:
+            return Ok([])
+
         evaluated_vars = {}
         if not has_loop:
             with self.ctx.scoped(vars=first_found_vars) if first_found_vars else nullcontext():
@@ -265,27 +296,7 @@ class PlanBuilder:
             if needs_scope
             else nullcontext()
         ):
-            analyzed_when = task_def.when
-
             if has_loop:
-                if analyzed_when is False:
-                    return Ok([])
-
-                if isinstance(analyzed_when, list):
-                    for condition in analyzed_when:
-                        if condition is False:
-                            return Ok([])
-                        if not isinstance(condition, AnalyzedCondition):
-                            continue
-                        if task_def.loop_var not in condition.analysis.all_vars:
-                            cond_result = self._evaluate_condition([condition], task_def)
-                            if (
-                                isinstance(cond_result, Ok)
-                                and isinstance(cond_result.value, Static)
-                                and cond_result.value.value is False
-                            ):
-                                return Ok([])
-
                 return self._process_with_loop(task_def, analyzed_when)
 
             if isinstance(task_def, BlockTaskDef):
@@ -308,11 +319,7 @@ class PlanBuilder:
             with self.ctx.scoped(vars=evaluated):
                 var_result = self._evaluate_template(var_value, task_def)
             if isinstance(var_result, Err):
-                if isinstance(var_value, (AnalyzedValue, AnalyzedStructure)):
-                    evaluated[var_name] = var_value.raw
-                else:
-                    evaluated[var_name] = var_value
-                continue
+                return var_result
             match var_result.value:
                 case Static(value=val):
                     evaluated[var_name] = val
@@ -886,11 +893,17 @@ class PlanBuilder:
     def _finalize_module_task(
         self, module: str, resolved_args: Any, when: bool | RuntimeTemplate | list, task_def: TaskDef
     ) -> Result[list[ResolvedTask]]:
+        # Register before validating failed_when/changed_when/until,
+        # since those conditions run after the task and reference its result
+        if task_def.register:
+            self.ctx.register_runtime_var(task_def.register, module)
+            self._registered_vars.add(task_def.register)
+
         for cond in (task_def.failed_when, task_def.changed_when, task_def.until):
             if isinstance(cond, list):
-                for c in cond:
-                    if isinstance(c, AnalyzedCondition):
-                        self._track_used_vars_from_analysis(c.analysis)
+                result = self._evaluate_condition(cond, task_def)
+                if isinstance(result, Err):
+                    return result
 
         notify_result = self._resolve_notify(task_def)
         if isinstance(notify_result, Err):
@@ -908,10 +921,6 @@ class PlanBuilder:
             )
         except TypeError as e:
             return Err(Diagnostic.from_task_def(str(e), builtin_rules.INVALID_TASK, task_def))
-
-        if task_def.register:
-            self.ctx.register_runtime_var(task_def.register, module)
-            self._registered_vars.add(task_def.register)
 
         return Ok([task])
 
@@ -980,9 +989,9 @@ class PlanBuilder:
                         self._track_used_vars(item)
 
             if isinstance(handler_def.when, list):
-                for cond in handler_def.when:
-                    if isinstance(cond, AnalyzedCondition):
-                        self._track_used_vars(cond)
+                result = self._evaluate_condition(handler_def.when, handler_def)
+                if isinstance(result, Err):
+                    return result
 
             eval_result = self._evaluate_template(handler_def.module_args, handler_def)
             if isinstance(eval_result, Err):
@@ -1095,7 +1104,7 @@ class PlanBuilder:
         return Ok(evaluation.result)
 
     def _evaluate_condition(
-        self, analyzed_when: "list[AnalyzedCondition] | bool", task_def: TaskDef
+        self, analyzed_when: "list[AnalyzedCondition] | bool", task_def: "TaskDef | HandlerTaskDef"
     ) -> Result[EvalResult]:
         if isinstance(analyzed_when, list):
             for cond in analyzed_when:
@@ -1128,19 +1137,13 @@ class PlanBuilder:
         runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
 
-        evaluation = analyzed.validate_only(
-            jinja_context,
-            runtime_var_names,
-            runtime_var_registry,
-            self.evaluator.evaluate_branches,
-            self.evaluator.safe_lookup_names,
-        )
+        vr = self.evaluator.validate(analyzed.analysis, jinja_context, runtime_var_names, runtime_var_registry)
 
-        for warning in evaluation.warnings:
+        for warning in vr.warnings:
             self.warn(warning.message, warning.rule, task_def)
 
-        if isinstance(evaluation.result, EvalError):
-            error = evaluation.result.diagnostic
+        if vr.error:
+            error = vr.error
             j2_text = source_path.read_text()
             j2_lines = j2_text.splitlines()
 
@@ -1207,7 +1210,9 @@ class PlanBuilder:
 
         for path, leaf in args.leaves.items():
             if len(path) >= 1 and path[0] == "that" and isinstance(leaf, AnalyzedCondition):
-                if leaf.analysis.all_vars & runtime_names:
+                if leaf.analysis.uses_runtime_vars(frozenset(runtime_names)) or leaf.analysis.uses_runtime_lookups(
+                    self.evaluator.safe_lookup_names
+                ):
                     continue
 
                 cond_result = self._evaluate_condition([leaf], task_def)

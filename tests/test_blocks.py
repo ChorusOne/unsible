@@ -344,7 +344,8 @@ def test_block_when_false_skips_child_template_evaluation():
 def test_vars_with_unevaluatable_template_are_kept_as_runtime():
     tasks = [
         {
-            "set_fact": {"command_result": {"skipped": True}},
+            "command": "get_data",
+            "register": "command_result",
         },
         {
             "set_fact": {"value": "{{ processed }}"},

@@ -503,6 +503,13 @@ class InvalidFieldDiagnostic(RawDiagnostic):
     chain: tuple[SourcePosition, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class ValidationResult:
+    warnings: tuple[RawDiagnostic, ...]
+    error: RawDiagnostic | None
+    is_runtime: bool
+
+
 def _walk_render_errors(value: Any) -> Iterator[Unresolved]:
     if isinstance(value, Unresolved) and value.render_error is not None:
         yield value
@@ -760,83 +767,10 @@ class AnalyzedValue:
     def compiled_template(self) -> Any:
         return _get_compiled_template(self.raw, self.is_expression)
 
-    # Don't cache this, or the mark is lost
     @staticmethod
     def from_string(raw: MarkedStr | str, is_expression: bool = False) -> "AnalyzedValue":
         analysis = analyze_template(raw, is_expression)
         return AnalyzedValue(raw=raw, analysis=analysis, is_expression=is_expression)
-
-    def validate_only(
-        self,
-        context: "ResolvingContext",
-        runtime_var_names: frozenset[str],
-        runtime_var_registry: dict[str, RegisteredVar],
-        evaluate_branches: bool,
-        safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> Evaluation:
-        if not self.analysis.has_templates:
-            return Evaluation(Static(None))
-
-        warnings, error, _ = _validate_template_vars(
-            self.analysis,
-            context,
-            runtime_var_names,
-            runtime_var_registry,
-            evaluate_branches,
-            safe_lookup_names,
-        )
-        if error:
-            return Evaluation(EvalError(error), tuple(warnings))
-        return Evaluation(Static(None), tuple(warnings))
-
-    def evaluate(
-        self,
-        jinja_env: Environment,
-        jinja_context: "ResolvingContext",
-        runtime_var_names: frozenset[str],
-        runtime_var_registry: dict[str, RegisteredVar],
-        evaluate_branches: bool,
-        safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> Evaluation:
-        warnings: list[RawDiagnostic] = []
-
-        if not self.analysis.has_templates:
-            return Evaluation(Static(self.raw), tuple(warnings))
-
-        val_warnings, val_error, is_runtime = _validate_template_vars(
-            self.analysis, jinja_context, runtime_var_names, runtime_var_registry, evaluate_branches, safe_lookup_names
-        )
-        warnings.extend(val_warnings)
-        if val_error:
-            return Evaluation(EvalError(val_error), tuple(warnings))
-
-        if is_runtime:
-            return Evaluation(RuntimeTemplate(raw=self.raw), tuple(warnings))
-
-        nested = self.analysis.all_vars
-
-        if self.compiled_expression is not None:
-            try:
-                result = _eval_compiled_expression(jinja_env, self.compiled_expression, jinja_context)
-            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
-                warnings.extend(_collect_nested_warnings(jinja_context, nested))
-                error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
-                return Evaluation(EvalError(error), tuple(warnings))
-            warnings.extend(_collect_nested_warnings(jinja_context, nested))
-            if hasattr(result, "__iter__") and not isinstance(result, (str, dict, list)):
-                result = list(result)
-            return Evaluation(Static(result), tuple(warnings))
-
-        try:
-            rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
-        except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
-            warnings.extend(_collect_nested_warnings(jinja_context, nested))
-            error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
-            return Evaluation(EvalError(error), tuple(warnings))
-        warnings.extend(_collect_nested_warnings(jinja_context, nested))
-        if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, dict, list)):
-            rendered = list(rendered)
-        return Evaluation(Static(rendered), tuple(warnings))
 
 
 @dataclass(frozen=True, slots=True)
@@ -858,66 +792,6 @@ class AnalyzedCondition:
             if isinstance(ast_root, nodes.Output) and len(ast_root.nodes) == 1:
                 ast_root = ast_root.nodes[0]
         return AnalyzedCondition(raw=raw, analysis=analysis, ast_root=ast_root)
-
-    def evaluate(
-        self,
-        jinja_env: Environment,
-        jinja_context: "ResolvingContext",
-        runtime_var_names: frozenset[str],
-        runtime_var_registry: dict[str, RegisteredVar],
-        evaluate_branches: bool,
-        safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> Evaluation:
-        warnings: list[RawDiagnostic] = []
-
-        assert self.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
-
-        val_warnings, val_error, is_runtime = _validate_template_vars(
-            self.analysis,
-            jinja_context,
-            runtime_var_names,
-            runtime_var_registry,
-            evaluate_branches,
-            safe_lookup_names,
-            undefined_msg="Undefined variables in when clause",
-        )
-        warnings.extend(val_warnings)
-        if val_error:
-            return Evaluation(EvalError(val_error), tuple(warnings))
-
-        if not is_runtime:
-            compiled_expr = self.compiled_expression
-            assert compiled_expr is not None, f"Failed to compile expression: {self.raw}"
-
-            eval_context: Mapping[str, Any] = jinja_context
-            from unsible.resolving_context import ResolvingContext as _RC
-
-            if self.analysis.optional_vars and isinstance(jinja_context, _RC):
-                exclude = {
-                    v
-                    for v in self.analysis.optional_vars
-                    if v in jinja_context and jinja_context.is_effectively_unresolved(v)
-                }
-                warnings.extend(_collect_nested_warnings(jinja_context, self.analysis.optional_vars))
-                if exclude:
-                    eval_context = _ExcludeKeysMapping(jinja_context, exclude)
-
-            try:
-                result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)
-            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
-                error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
-                return Evaluation(EvalError(error), tuple(warnings))
-            bool_val = _result_to_bool(result)
-            return Evaluation(Static(bool_val), tuple(warnings))
-
-        partial_result = _partial_eval_node(
-            self.ast_root, jinja_context, runtime_var_names, jinja_env, safe_lookup_names
-        )
-        if partial_result is False:
-            return Evaluation(Static(False), tuple(warnings))
-        elif partial_result is True:
-            return Evaluation(Static(True), tuple(warnings))
-        return Evaluation(RuntimeTemplate(raw=self.raw), tuple(warnings))
 
 
 def is_static_value(value: Any) -> bool:
@@ -998,57 +872,6 @@ def _collect_leaves(
             _collect_leaves(item, path + (i,), leaves, condition_paths)
 
 
-def _evaluate_leaves(
-    raw: MarkedDict | list,
-    leaves: dict[tuple[str | int, ...], AnalyzedLeaf],
-    jinja_env: Environment,
-    jinja_context: "ResolvingContext",
-    runtime_var_names: frozenset[str],
-    runtime_var_registry: dict[str, RegisteredVar],
-    evaluate_branches: bool,
-    safe_lookup_names: frozenset[str] = frozenset(),
-) -> Evaluation:
-    warnings: list[RawDiagnostic] = []
-    resolved: dict[tuple[str | int, ...], Any] = {}
-    omit_paths: list[tuple[str | int, ...]] = []
-
-    for path, analyzed in leaves.items():
-        leaf_eval = analyzed.evaluate(
-            jinja_env,
-            jinja_context,
-            runtime_var_names,
-            runtime_var_registry,
-            evaluate_branches,
-            safe_lookup_names,
-        )
-        warnings.extend(leaf_eval.warnings)
-        match leaf_eval.result:
-            case EvalError():
-                return Evaluation(leaf_eval.result, tuple(warnings))
-            case RuntimeTemplate():
-                return Evaluation(RuntimeTemplate(raw=raw), tuple(warnings))
-            case Static(value=val):
-                if isinstance(val, UnsibleOmit):
-                    omit_paths.append(path)
-                else:
-                    resolved[path] = val
-
-    if not resolved and not omit_paths:
-        return Evaluation(Static(raw), tuple(warnings))
-
-    result = _shallow_copy_structure(raw)
-
-    for path, value in resolved.items():
-        current = _ensure_mutable_path(result, path[:-1])
-        current[path[-1]] = value
-
-    for path in omit_paths:
-        current = _ensure_mutable_path(result, path[:-1])
-        del current[path[-1]]
-
-    return Evaluation(Static(result), tuple(warnings))
-
-
 def _shallow_copy_structure(obj: Any) -> Any:
     if isinstance(obj, MarkedDict):
         return MarkedDict(dict(obj), obj.mark, obj.end_mark, obj.source_lines)
@@ -1076,26 +899,6 @@ def _ensure_mutable_path(root: Any, path: tuple[str | int, ...]) -> Any:
 class AnalyzedStructure(Generic[RawT]):
     raw: RawT
     leaves: dict[tuple[str | int, ...], AnalyzedLeaf]
-
-    def evaluate(
-        self,
-        jinja_env: Environment,
-        jinja_context: "ResolvingContext",
-        runtime_var_names: frozenset[str],
-        runtime_var_registry: dict[str, RegisteredVar],
-        evaluate_branches: bool,
-        safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> Evaluation:
-        return _evaluate_leaves(
-            self.raw,
-            self.leaves,
-            jinja_env,
-            jinja_context,
-            runtime_var_names,
-            runtime_var_registry,
-            evaluate_branches,
-            safe_lookup_names,
-        )
 
 
 def analyze_structure(
@@ -1585,6 +1388,27 @@ class PartialEvaluator:
         self.evaluate_branches = evaluate_branches
         self.safe_lookup_names = safe_lookup_names
 
+    def validate(
+        self,
+        analysis: TemplateAnalysis,
+        jinja_context: "ResolvingContext",
+        runtime_var_names: frozenset[str],
+        runtime_var_registry: dict[str, RegisteredVar],
+        undefined_msg: str = "Undefined variables",
+    ) -> ValidationResult:
+        if not analysis.has_templates:
+            return ValidationResult((), None, False)
+        warnings, error, is_runtime = _validate_template_vars(
+            analysis,
+            jinja_context,
+            runtime_var_names,
+            runtime_var_registry,
+            self.evaluate_branches,
+            self.safe_lookup_names,
+            undefined_msg,
+        )
+        return ValidationResult(tuple(warnings), error, is_runtime)
+
     def extract_required_vars(
         self, template: str, is_expression: bool = False, context: dict[Any, Any] = {}
     ) -> set[str]:
@@ -1614,26 +1438,164 @@ class PartialEvaluator:
             return Evaluation(Static(value))
 
         if isinstance(value, AnalyzedValue):
-            return value.evaluate(
-                self.jinja_env,
-                jinja_context,
-                runtime_var_names,
-                runtime_var_registry,
-                self.evaluate_branches,
-                self.safe_lookup_names,
-            )
+            return self._evaluate_value(value, jinja_context, runtime_var_names, runtime_var_registry)
 
         if isinstance(value, AnalyzedStructure):
-            return value.evaluate(
-                self.jinja_env,
-                jinja_context,
-                runtime_var_names,
-                runtime_var_registry,
-                self.evaluate_branches,
-                self.safe_lookup_names,
-            )
+            return self._evaluate_structure(value, jinja_context, runtime_var_names, runtime_var_registry)
 
         raise TypeError(f"Unexpected template input type: {type(value)}")
+
+    def _evaluate_value(
+        self,
+        analyzed: AnalyzedValue,
+        jinja_context: "ResolvingContext",
+        runtime_var_names: frozenset[str],
+        runtime_var_registry: dict[str, RegisteredVar],
+    ) -> Evaluation:
+        warnings: list[RawDiagnostic] = []
+
+        if not analyzed.analysis.has_templates:
+            return Evaluation(Static(analyzed.raw))
+
+        vr = self.validate(analyzed.analysis, jinja_context, runtime_var_names, runtime_var_registry)
+        warnings.extend(vr.warnings)
+        if vr.error:
+            return Evaluation(EvalError(vr.error), tuple(warnings))
+
+        if vr.is_runtime:
+            return Evaluation(RuntimeTemplate(raw=analyzed.raw), tuple(warnings))
+
+        nested = analyzed.analysis.all_vars
+
+        if analyzed.compiled_expression is not None:
+            try:
+                result = _eval_compiled_expression(self.jinja_env, analyzed.compiled_expression, jinja_context)
+            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+                warnings.extend(_collect_nested_warnings(jinja_context, nested))
+                error = _template_evaluation_error(
+                    analyzed.raw, analyzed.analysis.all_vars, jinja_context, self.jinja_env, e
+                )
+                return Evaluation(EvalError(error), tuple(warnings))
+            warnings.extend(_collect_nested_warnings(jinja_context, nested))
+            if hasattr(result, "__iter__") and not isinstance(result, (str, dict, list)):
+                result = list(result)
+            return Evaluation(Static(result), tuple(warnings))
+
+        try:
+            rendered = _render_compiled_template(self.jinja_env, analyzed.compiled_template, jinja_context)
+        except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+            warnings.extend(_collect_nested_warnings(jinja_context, nested))
+            error = _template_evaluation_error(
+                analyzed.raw, analyzed.analysis.all_vars, jinja_context, self.jinja_env, e
+            )
+            return Evaluation(EvalError(error), tuple(warnings))
+        warnings.extend(_collect_nested_warnings(jinja_context, nested))
+        if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, dict, list)):
+            rendered = list(rendered)
+        return Evaluation(Static(rendered), tuple(warnings))
+
+    def _evaluate_condition_single(
+        self,
+        clause: AnalyzedCondition,
+        jinja_context: "ResolvingContext",
+        runtime_var_names: frozenset[str],
+        runtime_var_registry: dict[str, RegisteredVar],
+    ) -> Evaluation:
+        warnings: list[RawDiagnostic] = []
+
+        assert clause.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
+
+        vr = self.validate(
+            clause.analysis,
+            jinja_context,
+            runtime_var_names,
+            runtime_var_registry,
+            undefined_msg="Undefined variables in when clause",
+        )
+        warnings.extend(vr.warnings)
+        if vr.error:
+            return Evaluation(EvalError(vr.error), tuple(warnings))
+
+        if not vr.is_runtime:
+            compiled_expr = clause.compiled_expression
+            assert compiled_expr is not None, f"Failed to compile expression: {clause.raw}"
+
+            eval_context: Mapping[str, Any] = jinja_context
+            from unsible.resolving_context import ResolvingContext as _RC
+
+            if clause.analysis.optional_vars and isinstance(jinja_context, _RC):
+                exclude = {
+                    v
+                    for v in clause.analysis.optional_vars
+                    if v in jinja_context and jinja_context.is_effectively_unresolved(v)
+                }
+                warnings.extend(_collect_nested_warnings(jinja_context, clause.analysis.optional_vars))
+                if exclude:
+                    eval_context = _ExcludeKeysMapping(jinja_context, exclude)
+
+            try:
+                result = _eval_compiled_expression(self.jinja_env, compiled_expr, eval_context)
+            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+                error = _template_evaluation_error(
+                    clause.raw, clause.analysis.all_vars, jinja_context, self.jinja_env, e
+                )
+                return Evaluation(EvalError(error), tuple(warnings))
+            bool_val = _result_to_bool(result)
+            return Evaluation(Static(bool_val), tuple(warnings))
+
+        partial_result = _partial_eval_node(
+            clause.ast_root, jinja_context, runtime_var_names, self.jinja_env, self.safe_lookup_names
+        )
+        if partial_result is False:
+            return Evaluation(Static(False), tuple(warnings))
+        elif partial_result is True:
+            return Evaluation(Static(True), tuple(warnings))
+        return Evaluation(RuntimeTemplate(raw=clause.raw), tuple(warnings))
+
+    def _evaluate_structure(
+        self,
+        structure: AnalyzedStructure,
+        jinja_context: "ResolvingContext",
+        runtime_var_names: frozenset[str],
+        runtime_var_registry: dict[str, RegisteredVar],
+    ) -> Evaluation:
+        warnings: list[RawDiagnostic] = []
+        resolved: dict[tuple[str | int, ...], Any] = {}
+        omit_paths: list[tuple[str | int, ...]] = []
+
+        for path, analyzed in structure.leaves.items():
+            if isinstance(analyzed, AnalyzedValue):
+                leaf_eval = self._evaluate_value(analyzed, jinja_context, runtime_var_names, runtime_var_registry)
+            else:
+                leaf_eval = self._evaluate_condition_single(
+                    analyzed, jinja_context, runtime_var_names, runtime_var_registry
+                )
+            warnings.extend(leaf_eval.warnings)
+            match leaf_eval.result:
+                case EvalError():
+                    return Evaluation(leaf_eval.result, tuple(warnings))
+                case RuntimeTemplate():
+                    return Evaluation(RuntimeTemplate(raw=structure.raw), tuple(warnings))
+                case Static(value=val):
+                    if isinstance(val, UnsibleOmit):
+                        omit_paths.append(path)
+                    else:
+                        resolved[path] = val
+
+        if not resolved and not omit_paths:
+            return Evaluation(Static(structure.raw), tuple(warnings))
+
+        result = _shallow_copy_structure(structure.raw)
+
+        for path, value in resolved.items():
+            current = _ensure_mutable_path(result, path[:-1])
+            current[path[-1]] = value
+
+        for path in omit_paths:
+            current = _ensure_mutable_path(result, path[:-1])
+            del current[path[-1]]
+
+        return Evaluation(Static(result), tuple(warnings))
 
     def evaluate_condition(
         self,
@@ -1652,14 +1614,7 @@ class PartialEvaluator:
         all_warnings: list[RawDiagnostic] = []
         has_runtime = False
         for clause in when_clause:
-            sub = clause.evaluate(
-                self.jinja_env,
-                jinja_context,
-                runtime_var_names,
-                runtime_var_registry,
-                self.evaluate_branches,
-                self.safe_lookup_names,
-            )
+            sub = self._evaluate_condition_single(clause, jinja_context, runtime_var_names, runtime_var_registry)
             all_warnings.extend(sub.warnings)
             match sub.result:
                 case EvalError():

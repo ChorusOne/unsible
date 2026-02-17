@@ -1654,3 +1654,80 @@ def test_with_fileglob_as_list(tmp_path):
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok)
     assert len(result.value.tasks) == 1
+
+
+def test_failed_when_with_registered_var():
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    tasks = [
+        {
+            "command": "some_command",
+            "register": "cmd_result",
+            "failed_when": "cmd_result.rc != 0",
+        }
+    ]
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert len(result.value.tasks) == 1
+
+
+def test_changed_when_with_registered_var():
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    tasks = [
+        {
+            "shell": "apt-get install foo",
+            "register": "install_result",
+            "changed_when": "'already installed' not in install_result.stdout",
+        }
+    ]
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert len(result.value.tasks) == 1
+
+
+def test_until_with_registered_var():
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    tasks = [
+        {
+            "shell": "check_status",
+            "register": "status",
+            "until": "status.stdout == 'ready'",
+        }
+    ]
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert len(result.value.tasks) == 1
+
+
+def test_failed_when_with_undefined_var_is_error():
+    builder = make_builder("localhost", {}, {}, ".", {}, False, {}, frozenset(), [], ".")
+    tasks = [
+        {
+            "command": "some_command",
+            "failed_when": "nonexistent_var.rc != 0",
+        }
+    ]
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Err)
+
+
+def test_block_when_skips_before_vars_evaluation():
+    builder = make_builder("localhost", {}, {"in_group": False}, ".", {}, False, {}, frozenset(), [], ".")
+    tasks = [
+        {
+            "when": "in_group",
+            "block": [
+                {
+                    "shell": "get_data --json",
+                    "register": "data_result",
+                    "changed_when": False,
+                },
+                {
+                    "set_fact": {"parsed": "{{ extracted }}"},
+                    "vars": {"extracted": "{{ (data_result.stdout | from_json).field }}"},
+                },
+            ],
+        }
+    ]
+    result = build_from_dicts(builder, tasks)
+    assert isinstance(result, Ok)
+    assert len(result.value.tasks) == 0
