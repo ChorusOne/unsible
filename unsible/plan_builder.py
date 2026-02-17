@@ -29,6 +29,7 @@ from unsible.partial_evaluation import (
     AnalyzedModuleArgs,
     AnalyzedStructure,
     AnalyzedValue,
+    EvalError,
     EvalResult,
     InvalidFieldDiagnostic,
     PartialEvaluator,
@@ -1102,17 +1103,17 @@ class PlanBuilder:
         runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
 
-        eval_result, warnings, error = self.evaluator.evaluate_template(
+        evaluation = self.evaluator.evaluate_template(
             value, jinja_context, runtime_var_names, runtime_var_registry, self.ctx.role
         )
 
-        for warning in warnings:
+        for warning in evaluation.warnings:
             self.warn(warning.message, warning.rule, task_def)
 
-        if error:
-            return Err(self._build_inline_error(error, task_def))
+        if isinstance(evaluation.result, EvalError):
+            return Err(self._build_inline_error(evaluation.result.diagnostic, task_def))
 
-        return Ok(eval_result)
+        return Ok(evaluation.result)
 
     def _evaluate_condition(
         self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]", task_def: TaskDef
@@ -1128,18 +1129,18 @@ class PlanBuilder:
         runtime_var_names = frozenset(self.ctx.runtime_vars)
         runtime_var_registry = self.ctx.runtime_vars
 
-        eval_result, warnings, error = self.evaluator.evaluate_condition(
+        evaluation = self.evaluator.evaluate_condition(
             analyzed_when, jinja_context, runtime_var_names, runtime_var_registry, self.ctx.role
         )
 
-        for warning in warnings:
+        for warning in evaluation.warnings:
             self.warn(warning.message, warning.rule, task_def)
 
-        if error:
+        if isinstance(evaluation.result, EvalError):
             when_lines = _when_clause_lines(analyzed_when)
-            return Err(self._build_inline_error(error, task_def, when_lines))
+            return Err(self._build_inline_error(evaluation.result.diagnostic, task_def, when_lines))
 
-        return Ok(eval_result)
+        return Ok(evaluation.result)
 
     def _validate_template_vars(
         self, analyzed: AnalyzedValue, source_path: Path, task_def: TaskDef

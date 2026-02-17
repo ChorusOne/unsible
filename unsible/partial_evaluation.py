@@ -470,6 +470,17 @@ EvalResult = Static[Any] | RuntimeTemplate
 
 
 @dataclass(frozen=True, slots=True)
+class EvalError:
+    diagnostic: "RawDiagnostic"
+
+
+@dataclass(frozen=True, slots=True)
+class Evaluation:
+    result: Static[Any] | RuntimeTemplate | EvalError
+    warnings: tuple["RawDiagnostic", ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class RegisteredVar:
     module: str | None
     var_name: str
@@ -780,25 +791,25 @@ class AnalyzedValue:
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
+    ) -> Evaluation:
         warnings: list[RawDiagnostic] = []
 
         if not self.analysis.has_templates:
-            return Static(self.raw), warnings, None
+            return Evaluation(Static(self.raw), tuple(warnings))
 
         val_warnings, val_error, has_runtime_dep = _validate_template_vars(
             self.analysis, jinja_context, runtime_var_names, runtime_var_registry, evaluate_branches
         )
         warnings.extend(val_warnings)
         if val_error:
-            return Static(None), warnings, val_error
+            return Evaluation(EvalError(val_error), tuple(warnings))
 
         if (
             has_runtime_dep
             or self.analysis.uses_runtime_vars(runtime_var_names)
             or self.analysis.uses_runtime_lookups(safe_lookup_names)
         ):
-            return RuntimeTemplate(raw=self.raw), warnings, None
+            return Evaluation(RuntimeTemplate(raw=self.raw), tuple(warnings))
 
         nested = self.analysis.all_vars
 
@@ -808,22 +819,22 @@ class AnalyzedValue:
             except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
                 warnings.extend(_collect_nested_warnings(jinja_context, nested))
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
-                return Static(None), warnings, error
+                return Evaluation(EvalError(error), tuple(warnings))
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
             if hasattr(result, "__iter__") and not isinstance(result, (str, dict, list)):
                 result = list(result)
-            return Static(result), warnings, None
+            return Evaluation(Static(result), tuple(warnings))
 
         try:
             rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
         except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
             error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
-            return Static(None), warnings, error
+            return Evaluation(EvalError(error), tuple(warnings))
         warnings.extend(_collect_nested_warnings(jinja_context, nested))
         if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, dict, list)):
             rendered = list(rendered)
-        return Static(rendered), warnings, None
+        return Evaluation(Static(rendered), tuple(warnings))
 
 
 @dataclass(frozen=True, slots=True)
@@ -854,7 +865,7 @@ class AnalyzedCondition:
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
+    ) -> Evaluation:
         warnings: list[RawDiagnostic] = []
 
         assert self.analysis.has_templates, "AnalyzedCondition always has templates (wrapped in {{ }})"
@@ -869,7 +880,7 @@ class AnalyzedCondition:
         )
         warnings.extend(val_warnings)
         if val_error:
-            return Static(None), warnings, val_error
+            return Evaluation(EvalError(val_error), tuple(warnings))
 
         is_runtime = (
             has_runtime_dep
@@ -898,18 +909,18 @@ class AnalyzedCondition:
                 result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)
             except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
-                return Static(None), warnings, error
+                return Evaluation(EvalError(error), tuple(warnings))
             bool_val = _result_to_bool(result)
-            return Static(bool_val), warnings, None
+            return Evaluation(Static(bool_val), tuple(warnings))
 
         partial_result = _partial_eval_node(
             self.ast_root, jinja_context, runtime_var_names, jinja_env, safe_lookup_names
         )
         if partial_result is False:
-            return Static(False), warnings, None
+            return Evaluation(Static(False), tuple(warnings))
         elif partial_result is True:
-            return Static(True), warnings, None
-        return RuntimeTemplate(raw=self.raw), warnings, None
+            return Evaluation(Static(True), tuple(warnings))
+        return Evaluation(RuntimeTemplate(raw=self.raw), tuple(warnings))
 
 
 def is_static_value(value: Any) -> bool:
@@ -999,13 +1010,13 @@ def _evaluate_leaves(
     runtime_var_registry: dict[str, RegisteredVar],
     evaluate_branches: bool,
     safe_lookup_names: frozenset[str] = frozenset(),
-) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
+) -> Evaluation:
     warnings: list[RawDiagnostic] = []
     resolved: dict[tuple[str | int, ...], Any] = {}
     omit_paths: list[tuple[str | int, ...]] = []
 
     for path, analyzed in leaves.items():
-        eval_result, leaf_warnings, error = analyzed.evaluate(
+        leaf_eval = analyzed.evaluate(
             jinja_env,
             jinja_context,
             runtime_var_names,
@@ -1013,19 +1024,20 @@ def _evaluate_leaves(
             evaluate_branches,
             safe_lookup_names,
         )
-        warnings.extend(leaf_warnings)
-        if error:
-            return Static(None), warnings, error
-        if isinstance(eval_result, RuntimeTemplate):
-            return RuntimeTemplate(raw=raw), warnings, None
-
-        if isinstance(eval_result.value, UnsibleOmit):
-            omit_paths.append(path)
-        else:
-            resolved[path] = eval_result.value
+        warnings.extend(leaf_eval.warnings)
+        match leaf_eval.result:
+            case EvalError():
+                return Evaluation(leaf_eval.result, tuple(warnings))
+            case RuntimeTemplate():
+                return Evaluation(RuntimeTemplate(raw=raw), tuple(warnings))
+            case Static(value=val):
+                if isinstance(val, UnsibleOmit):
+                    omit_paths.append(path)
+                else:
+                    resolved[path] = val
 
     if not resolved and not omit_paths:
-        return Static(raw), warnings, None
+        return Evaluation(Static(raw), tuple(warnings))
 
     result = _shallow_copy_structure(raw)
 
@@ -1037,7 +1049,7 @@ def _evaluate_leaves(
         current = _ensure_mutable_path(result, path[:-1])
         del current[path[-1]]
 
-    return Static(result), warnings, None
+    return Evaluation(Static(result), tuple(warnings))
 
 
 def _shallow_copy_structure(obj: Any) -> Any:
@@ -1076,7 +1088,7 @@ class AnalyzedStructure(Generic[RawT]):
         runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
         safe_lookup_names: frozenset[str] = frozenset(),
-    ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
+    ) -> Evaluation:
         return _evaluate_leaves(
             self.raw,
             self.leaves,
@@ -1600,9 +1612,9 @@ class PartialEvaluator:
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
-    ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
+    ) -> Evaluation:
         if isinstance(value, (int, float, type(None))) or value is True or value is False:
-            return Static(value), [], None
+            return Evaluation(Static(value))
 
         if isinstance(value, AnalyzedValue):
             return value.evaluate(
@@ -1633,12 +1645,12 @@ class PartialEvaluator:
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
         role: str | None = None,
-    ) -> tuple[EvalResult, list[RawDiagnostic], RawDiagnostic | None]:
+    ) -> Evaluation:
         assert not isinstance(when_clause, MarkedInt)
         if when_clause is True:
-            return Static(True), [], None
+            return Evaluation(Static(True))
         if when_clause is False or when_clause is None:
-            return Static(False), [], None
+            return Evaluation(Static(False))
 
         if isinstance(when_clause, AnalyzedCondition):
             return when_clause.evaluate(
@@ -1654,25 +1666,23 @@ class PartialEvaluator:
             all_warnings: list[RawDiagnostic] = []
             has_runtime = False
             for clause in when_clause:
-                result, sub_warnings, error = self.evaluate_condition(
-                    clause, jinja_context, runtime_var_names, runtime_var_registry, role
-                )
-                all_warnings.extend(sub_warnings)
-                if error:
-                    return Static(None), all_warnings, error
-
-                if isinstance(result, Static):
-                    if result.value is False:
-                        return Static(False), all_warnings, None
-                if isinstance(result, RuntimeTemplate):
-                    has_runtime = True
+                sub = self.evaluate_condition(clause, jinja_context, runtime_var_names, runtime_var_registry, role)
+                all_warnings.extend(sub.warnings)
+                match sub.result:
+                    case EvalError():
+                        return Evaluation(sub.result, tuple(all_warnings))
+                    case Static(value=False):
+                        return Evaluation(Static(False), tuple(all_warnings))
+                    case RuntimeTemplate():
+                        has_runtime = True
 
             if has_runtime:
-                return (
+                return Evaluation(
                     RuntimeTemplate(raw=[c.raw if isinstance(c, AnalyzedCondition) else c for c in when_clause]),
-                    all_warnings,
-                    None,
+                    tuple(all_warnings),
                 )
-            return Static(True), all_warnings, None
+            return Evaluation(Static(True), tuple(all_warnings))
 
-        return Static(None), [], RawDiagnostic(f"Can't handle when_clause {when_clause}", builtin_rules.INVALID_TASK)
+        return Evaluation(
+            EvalError(RawDiagnostic(f"Can't handle when_clause {when_clause}", builtin_rules.INVALID_TASK))
+        )
