@@ -1,7 +1,7 @@
 import pytest
 
 from tests.helpers import build_from_dicts, make_builder, make_context
-from unsible.errors import Ok
+from unsible.errors import Err, Ok
 from unsible.lib import AnsibleUndefined
 from unsible.partial_evaluation import RuntimeTemplate, Unresolved
 
@@ -547,3 +547,108 @@ def test_resolve_nested_runtime_dep_returns_runtime_template():
     resolved = result["config"]
     assert isinstance(resolved, dict)
     assert isinstance(resolved["val"], RuntimeTemplate)
+
+
+def test_dynamic_getitem_field_access_validated():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "iface": "ens3",
+            "ansible_ens3": {"ipv4": {"address": "10.0.0.1"}},
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ vars["ansible_" + iface].ipv4.address }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), result
+    plan = result.value
+    assert plan.tasks[0].args.msg == "10.0.0.1"
+
+
+def test_dynamic_getitem_invalid_field_detected():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "iface": "ens3",
+            "ansible_ens3": {"ipv4": {"address": "10.0.0.1"}},
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ vars["ansible_" + iface].ipv4.gateway }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Err)
+    assert "gateway" in result.error.message
+
+
+def test_dynamic_getitem_unreachable_branch_skips_validation():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "iface": "ens3",
+            "ansible_ens3": {"ipv4": {"address": "10.0.0.1"}},
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": '{{ false and vars["ansible_" + iface].ipv4.gateway }}'}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), result
+
+
+def test_dynamic_getitem_with_prefix_invalid_field_detected():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "k": "a",
+            "mydict": {"a": {"x": 1}},
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": "{{ vars.mydict[k].y }}"}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Err)
+    assert "Invalid field access" in result.error.message
+    assert "y" in result.error.message

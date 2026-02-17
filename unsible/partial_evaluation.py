@@ -186,6 +186,7 @@ def analyze_template(template: str, is_expression: bool = False) -> "TemplateAna
         set_vars=info.set_vars,
         var_accesses=info.var_accesses,
         has_templates=True,
+        dynamic_accesses=info.dynamic_accesses,
         lookup_names=info.lookup_names,
         optional_vars=info.optional_vars,
         has_conditionals=info.has_conditionals,
@@ -284,9 +285,23 @@ class VarAccess:
 
 
 @dataclass(frozen=True, slots=True)
+class DynamicGetitemAccess:
+    root_name: str
+    prefix_positions: tuple[SourcePosition, ...]
+    key_node: Any
+    suffix_positions: tuple[SourcePosition, ...]
+    key_vars: frozenset[str]
+
+    @property
+    def key(self) -> tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]:
+        return (self.root_name, self.prefix_positions, self.suffix_positions)
+
+
+@dataclass(frozen=True, slots=True)
 class _AstInfo:
     set_vars: frozenset[str]
     var_accesses: tuple[VarAccess, ...]
+    dynamic_accesses: tuple[DynamicGetitemAccess, ...]
     lookup_names: frozenset[str]
     optional_vars: frozenset[str]
     has_conditionals: bool
@@ -328,6 +343,7 @@ def _analyze_ast(ast) -> _AstInfo:
 
     frozen_set_vars = frozenset(set_vars)
     accesses: list[VarAccess] = []
+    dynamic_accesses: list[DynamicGetitemAccess] = []
     for node in access_nodes:
         if isinstance(node, nodes.Getattr):
             parts: list[tuple[str, int]] = [(node.attr, node.lineno)]
@@ -349,10 +365,37 @@ def _analyze_ast(ast) -> _AstInfo:
             if parts[0][0] not in frozen_set_vars:
                 positions = tuple(SourcePosition(name, lineno) for name, lineno in parts)
                 accesses.append(VarAccess(positions))
+        elif isinstance(current, nodes.Getitem) and not _is_const_str_getitem(current):
+            suffix_positions = tuple(SourcePosition(name, lineno) for name, lineno in reversed(parts))
+            key_node = current.arg
+            key_vars = frozenset(_extract_vars_from_node(key_node))
+            prefix_parts: list[tuple[str, int]] = []
+            current = current.node
+            while True:
+                if isinstance(current, nodes.Getattr):
+                    prefix_parts.append((current.attr, current.lineno))
+                    current = current.node
+                elif _is_const_str_getitem(current):
+                    prefix_parts.append((current.arg.value, current.lineno))
+                    current = current.node
+                else:
+                    break
+            if isinstance(current, nodes.Name) and current.name not in frozen_set_vars:
+                prefix_positions = tuple(SourcePosition(name, lineno) for name, lineno in reversed(prefix_parts))
+                dynamic_accesses.append(
+                    DynamicGetitemAccess(
+                        root_name=current.name,
+                        prefix_positions=prefix_positions,
+                        key_node=key_node,
+                        suffix_positions=suffix_positions,
+                        key_vars=key_vars,
+                    )
+                )
 
     return _AstInfo(
         set_vars=frozen_set_vars,
         var_accesses=tuple(accesses),
+        dynamic_accesses=tuple(dynamic_accesses),
         lookup_names=frozenset(lookup_names),
         optional_vars=frozenset(optional_vars),
         has_conditionals=has_conditionals,
@@ -382,6 +425,7 @@ class TemplateAnalysis:
     set_vars: frozenset[str]
     var_accesses: tuple[VarAccess, ...]
     has_templates: bool
+    dynamic_accesses: tuple[DynamicGetitemAccess, ...] = ()
     lookup_names: frozenset[str] = frozenset()
     optional_vars: frozenset[str] = frozenset()
     has_conditionals: bool = False
@@ -561,6 +605,7 @@ def _validate_accesses(
 ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
     warnings: list[RawDiagnostic] = []
     unreachable: frozenset[tuple[str, tuple[str, ...]]] | None = None
+    unreachable_dynamic: frozenset[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]] | None = None
 
     # a['b']['c'] yields both (a,b,c) and (a,b) as separate accesses;
     # validate longest first, skip prefixes so intermediate dicts aren't scanned whole
@@ -586,7 +631,7 @@ def _validate_accesses(
 
         if error:
             if unreachable is None:
-                unreachable = _find_unreachable_accesses(analysis.ast, context)
+                unreachable, _ = _find_unreachable_accesses(analysis.ast, context)
             if access.key in unreachable:
                 continue
             return warnings, error
@@ -594,7 +639,102 @@ def _validate_accesses(
         if access.fields:
             validated_prefixes.add((access.var_name, access.fields[:-1]))
 
+    for dyn in analysis.dynamic_accesses:
+        if not _can_validate_dynamic_access(dyn, optional_vars, resolved_vars):
+            continue
+
+        error = _validate_dynamic_access(dyn, context, resolved_vars[dyn.root_name])
+        if error:
+            if unreachable_dynamic is None:
+                _, unreachable_dynamic = _find_unreachable_accesses(analysis.ast, context)
+            if dyn.key in unreachable_dynamic:
+                continue
+            return warnings, error
+
     return warnings, None
+
+
+def _can_validate_dynamic_access(
+    dyn: DynamicGetitemAccess,
+    optional_vars: frozenset[str],
+    resolved_vars: Mapping[str, Any],
+) -> bool:
+    if dyn.root_name in optional_vars:
+        return False
+    if not dyn.suffix_positions:
+        return False
+    if dyn.root_name not in resolved_vars:
+        return False
+    return dyn.key_vars.issubset(resolved_vars.keys())
+
+
+def _resolve_dynamic_prefix_value(
+    dyn: DynamicGetitemAccess,
+    root_value: Any,
+) -> tuple[Any | None, RawDiagnostic | None]:
+    current: Any = root_value
+    for i, pos in enumerate(dyn.prefix_positions):
+        try:
+            if pos.name not in current:
+                chain = f"{dyn.root_name}." + ".".join(p.name for p in dyn.prefix_positions[: i + 1])
+                return None, InvalidFieldDiagnostic(
+                    f"Invalid field access: {chain}. Field '{pos.name}' does not exist",
+                    builtin_rules.INVALID_FIELD,
+                    (SourcePosition(dyn.root_name, 0), *dyn.prefix_positions[: i + 1]),
+                )
+            current = current[pos.name]
+        except (TypeError, AttributeError) as e:
+            return None, RawDiagnostic(
+                f"Template evaluation failed while validating dynamic access prefix on '{dyn.root_name}': "
+                f"{type(e).__name__}: {e}",
+                builtin_rules.TEMPLATE_SYNTAX_ERROR,
+            )
+    return current, None
+
+
+def _validate_dynamic_access(
+    dyn: DynamicGetitemAccess,
+    context: Mapping[str, Any],
+    root_value: Any,
+) -> RawDiagnostic | None:
+    try:
+        key = _eval_node(dyn.key_node, JINJA_ENV, context)
+    except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+        return RawDiagnostic(
+            f"Template evaluation failed while validating dynamic key on '{dyn.root_name}': {type(e).__name__}: {e}",
+            builtin_rules.TEMPLATE_SYNTAX_ERROR,
+        )
+
+    if isinstance(key, (Unresolved, RuntimeTemplate)):
+        return None
+
+    current, prefix_error = _resolve_dynamic_prefix_value(dyn, root_value)
+    if prefix_error is not None:
+        return prefix_error
+    if current is None:
+        return None
+
+    prefix_dotted = ".".join(p.name for p in dyn.prefix_positions)
+    if prefix_dotted:
+        root_label = f"{dyn.root_name}.{prefix_dotted}[{key}]"
+    else:
+        root_label = f"{dyn.root_name}[{key}]"
+
+    try:
+        if key not in current:
+            return InvalidFieldDiagnostic(
+                f"Invalid field access: {root_label}. Key '{key}' does not exist",
+                builtin_rules.INVALID_FIELD,
+                (SourcePosition(root_label, 0),),
+            )
+        indexed = current[key]
+    except (TypeError, AttributeError) as e:
+        return RawDiagnostic(
+            f"Template evaluation failed while indexing dynamic access on '{dyn.root_name}': {type(e).__name__}: {e}",
+            builtin_rules.TEMPLATE_SYNTAX_ERROR,
+        )
+    positions = (SourcePosition(root_label, 0), *dyn.suffix_positions)
+    return _validate_static_field_access(positions, indexed, context)
 
 
 @dataclass(frozen=True, slots=True)
@@ -662,7 +802,7 @@ class AnalyzedValue:
         if self.compiled_expression is not None:
             try:
                 result = _eval_compiled_expression(jinja_env, self.compiled_expression, jinja_context)
-            except (TypeError, ValueError, AttributeError, KeyError) as e:
+            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
                 warnings.extend(_collect_nested_warnings(jinja_context, nested))
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
@@ -673,7 +813,7 @@ class AnalyzedValue:
 
         try:
             rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
-        except (TypeError, ValueError, AttributeError, KeyError) as e:
+        except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
             error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
             return Static(None), warnings, error
@@ -753,7 +893,7 @@ class AnalyzedCondition:
 
             try:
                 result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)
-            except (TypeError, ValueError, AttributeError, KeyError) as e:
+            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
             bool_val = _result_to_bool(result)
@@ -984,90 +1124,121 @@ def _access_keys(ast) -> set[tuple[str, tuple[str, ...]]]:
     return {a.key for a in _extract_accesses_from_ast(ast, frozenset())}
 
 
-def _find_unreachable_accesses(ast, context: Mapping[str, Any]) -> frozenset[tuple[str, tuple[str, ...]]]:
+def _dynamic_access_keys(
+    ast,
+) -> set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]]:
+    return {a.key for a in _analyze_ast(ast).dynamic_accesses}
+
+
+def _find_unreachable_accesses(
+    ast, context: Mapping[str, Any]
+) -> tuple[
+    frozenset[tuple[str, tuple[str, ...]]],
+    frozenset[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
+]:
     if not _has_short_circuit_nodes(ast):
-        return frozenset()
+        return frozenset(), frozenset()
     out: set[tuple[str, tuple[str, ...]]] = set()
-    _collect_unreachable(ast, context, out)
-    return frozenset(out)
+    out_dynamic: set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]] = set()
+    _collect_unreachable(ast, context, out, out_dynamic)
+    return frozenset(out), frozenset(out_dynamic)
 
 
-def _collect_unreachable(node, context: Mapping[str, Any], out: set[tuple[str, tuple[str, ...]]]) -> None:
+def _collect_unreachable(
+    node,
+    context: Mapping[str, Any],
+    out: set[tuple[str, tuple[str, ...]]],
+    out_dynamic: set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
+) -> None:
     if isinstance(node, nodes.And):
         if _has_short_circuit_nodes(node.left):
-            _collect_unreachable(node.left, context, out)
+            _collect_unreachable(node.left, context, out, out_dynamic)
         if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is False:
             out.update(_access_keys(node.right))
+            out_dynamic.update(_dynamic_access_keys(node.right))
             return
         if _has_short_circuit_nodes(node.right):
-            _collect_unreachable(node.right, context, out)
+            _collect_unreachable(node.right, context, out, out_dynamic)
 
     elif isinstance(node, nodes.Or):
         if _has_short_circuit_nodes(node.left):
-            _collect_unreachable(node.left, context, out)
+            _collect_unreachable(node.left, context, out, out_dynamic)
         if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is True:
             out.update(_access_keys(node.right))
+            out_dynamic.update(_dynamic_access_keys(node.right))
             return
         if _has_short_circuit_nodes(node.right):
-            _collect_unreachable(node.right, context, out)
+            _collect_unreachable(node.right, context, out, out_dynamic)
 
     elif isinstance(node, nodes.CondExpr):
         result = _try_evaluate_condition_static(node.test, context)
         if _has_short_circuit_nodes(node.test):
-            _collect_unreachable(node.test, context, out)
+            _collect_unreachable(node.test, context, out, out_dynamic)
         if result is False:
             if _has_access_nodes(node.expr1):
                 out.update(_access_keys(node.expr1))
+                out_dynamic.update(_dynamic_access_keys(node.expr1))
             if node.expr2 is not None and _has_short_circuit_nodes(node.expr2):
-                _collect_unreachable(node.expr2, context, out)
+                _collect_unreachable(node.expr2, context, out, out_dynamic)
         elif result is True:
             if _has_access_nodes(node.expr2):
                 out.update(_access_keys(node.expr2))
+                out_dynamic.update(_dynamic_access_keys(node.expr2))
             if _has_short_circuit_nodes(node.expr1):
-                _collect_unreachable(node.expr1, context, out)
+                _collect_unreachable(node.expr1, context, out, out_dynamic)
         else:
             if _has_short_circuit_nodes(node.expr1):
-                _collect_unreachable(node.expr1, context, out)
+                _collect_unreachable(node.expr1, context, out, out_dynamic)
             if node.expr2 is not None and _has_short_circuit_nodes(node.expr2):
-                _collect_unreachable(node.expr2, context, out)
+                _collect_unreachable(node.expr2, context, out, out_dynamic)
 
     elif isinstance(node, nodes.If):
-        _collect_unreachable_if(node, context, out)
+        _collect_unreachable_if(node, context, out, out_dynamic)
 
     else:
         for child in node.iter_child_nodes():
             if _has_short_circuit_nodes(child):
-                _collect_unreachable(child, context, out)
+                _collect_unreachable(child, context, out, out_dynamic)
 
 
 def _mark_or_recurse(
-    body: list, context: Mapping[str, Any], unreachable: bool, out: set[tuple[str, tuple[str, ...]]]
+    body: list,
+    context: Mapping[str, Any],
+    unreachable: bool,
+    out: set[tuple[str, tuple[str, ...]]],
+    out_dynamic: set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
 ) -> None:
     for body_node in body:
         if unreachable:
             if _has_access_nodes(body_node):
                 out.update(_access_keys(body_node))
+                out_dynamic.update(_dynamic_access_keys(body_node))
         elif _has_short_circuit_nodes(body_node):
-            _collect_unreachable(body_node, context, out)
+            _collect_unreachable(body_node, context, out, out_dynamic)
 
 
-def _collect_unreachable_if(node: nodes.If, context: Mapping[str, Any], out: set[tuple[str, tuple[str, ...]]]) -> None:
+def _collect_unreachable_if(
+    node: nodes.If,
+    context: Mapping[str, Any],
+    out: set[tuple[str, tuple[str, ...]]],
+    out_dynamic: set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
+) -> None:
     condition_result = _try_evaluate_condition_static(node.test, context)
     if _has_short_circuit_nodes(node.test):
-        _collect_unreachable(node.test, context, out)
+        _collect_unreachable(node.test, context, out, out_dynamic)
 
-    _mark_or_recurse(node.body, context, condition_result is False, out)
+    _mark_or_recurse(node.body, context, condition_result is False, out, out_dynamic)
 
     elif_results: list[bool | None] = []
     for elif_ in node.elif_:
         elif_result = _try_evaluate_condition_static(elif_.test, context)
         elif_results.append(elif_result)
         if _has_short_circuit_nodes(elif_.test):
-            _collect_unreachable(elif_.test, context, out)
-        _mark_or_recurse(elif_.body, context, elif_result is False, out)
+            _collect_unreachable(elif_.test, context, out, out_dynamic)
+        _mark_or_recurse(elif_.body, context, elif_result is False, out, out_dynamic)
 
     else_unreachable = condition_result is True and all(r is False for r in elif_results)
-    _mark_or_recurse(node.else_, context, else_unreachable, out)
+    _mark_or_recurse(node.else_, context, else_unreachable, out, out_dynamic)
 
 
 _DICT_METHODS = frozenset(["items", "keys", "values", "get", "pop", "update", "copy", "clear"])
