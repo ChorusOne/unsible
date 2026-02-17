@@ -72,6 +72,9 @@ class TaskDefBase:
     fileglob: "AnalyzedValue | None" = None
     check_mode: bool | None = None
     notify: "list[AnalyzedValue]" = field(default_factory=list)
+    failed_when: "AnalyzedCondition | None" = None
+    changed_when: "AnalyzedCondition | None" = None
+    until: "AnalyzedCondition | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +227,16 @@ def _analyze_when(when_clause: Any) -> "AnalyzedCondition | bool | list[Analyzed
     return when_clause
 
 
+def _analyze_optional_condition(raw: Any) -> "AnalyzedCondition | None":
+    from unsible.partial_evaluation import AnalyzedCondition
+
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        return AnalyzedCondition.from_string(raw)
+    return None
+
+
 def _analyze_vars(vars_dict: MarkedDict) -> "dict[str, TemplateInput]":
     from unsible.partial_evaluation import AnalyzedValue, analyze_structure
 
@@ -303,6 +316,10 @@ def _extract_base_fields(raw: RawTask) -> dict[str, Any]:
             raw_strings = []
         notify = [AnalyzedValue.from_string(n) for n in raw_strings]
 
+    failed_when = _analyze_optional_condition(task_dict.get("failed_when"))
+    changed_when = _analyze_optional_condition(task_dict.get("changed_when"))
+    until_cond = _analyze_optional_condition(task_dict.get("until"))
+
     return {
         "source_file": raw.source_file,
         "role": raw.role,
@@ -316,6 +333,9 @@ def _extract_base_fields(raw: RawTask) -> dict[str, Any]:
         "fileglob": fileglob,
         "check_mode": task_dict.get("check_mode"),
         "notify": notify,
+        "failed_when": failed_when,
+        "changed_when": changed_when,
+        "until": until_cond,
         "_raw_dict": task_dict,
     }
 

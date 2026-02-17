@@ -905,11 +905,9 @@ class PlanBuilder:
     def _finalize_module_task(
         self, module: str, resolved_args: Any, when: bool | RuntimeTemplate | list, task_def: TaskDef
     ) -> Result[list[ResolvedTask]]:
-        for key in ("failed_when", "changed_when", "until"):
-            raw_expr = task_def._raw_dict.get(key)
-            if raw_expr is not None and isinstance(raw_expr, str):
-                analyzed = AnalyzedCondition.from_string(raw_expr)
-                self._track_used_vars_from_analysis(analyzed.analysis)
+        for cond in (task_def.failed_when, task_def.changed_when, task_def.until):
+            if cond is not None:
+                self._track_used_vars_from_analysis(cond.analysis)
 
         notify_result = self._resolve_notify(task_def)
         if isinstance(notify_result, Err):
