@@ -769,12 +769,14 @@ class AnalyzedValue:
         available_vars: frozenset[str],
         context: "ResolvingContext",
         evaluate_branches: bool,
-    ) -> tuple[list[RawDiagnostic], RawDiagnostic | None]:
+    ) -> Evaluation:
         if not self.analysis.has_templates:
-            return [], None
+            return Evaluation(Static(None))
 
         warnings, error, _ = _validate_template_vars(self.analysis, context, available_vars, {}, evaluate_branches)
-        return warnings, error
+        if error:
+            return Evaluation(EvalError(error), tuple(warnings))
+        return Evaluation(Static(None), tuple(warnings))
 
     def evaluate(
         self,

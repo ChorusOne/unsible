@@ -907,8 +907,12 @@ class PlanBuilder:
         self, module: str, resolved_args: Any, when: bool | RuntimeTemplate | list, task_def: TaskDef
     ) -> Result[list[ResolvedTask]]:
         for cond in (task_def.failed_when, task_def.changed_when, task_def.until):
-            if cond is not None:
+            if isinstance(cond, AnalyzedCondition):
                 self._track_used_vars_from_analysis(cond.analysis)
+            elif isinstance(cond, list):
+                for c in cond:
+                    if isinstance(c, AnalyzedCondition):
+                        self._track_used_vars_from_analysis(c.analysis)
 
         notify_result = self._resolve_notify(task_def)
         if isinstance(notify_result, Err):
@@ -997,13 +1001,12 @@ class PlanBuilder:
                     if isinstance(item, AnalyzedValue):
                         self._track_used_vars(item)
 
-            raw_when = handler_def._raw_dict.get("when")
-            if raw_when is not None:
-                raw_conditions = raw_when if isinstance(raw_when, list) else [raw_when]
-                for cond in raw_conditions:
-                    if isinstance(cond, str):
-                        analyzed = AnalyzedCondition.from_string(cond)
-                        self._track_used_vars_from_analysis(analyzed.analysis)
+            if isinstance(handler_def.when, AnalyzedCondition):
+                self._track_used_vars(handler_def.when)
+            elif isinstance(handler_def.when, list):
+                for cond in handler_def.when:
+                    if isinstance(cond, AnalyzedCondition):
+                        self._track_used_vars(cond)
 
             eval_result = self._evaluate_template(handler_def.module_args, handler_def)
             if isinstance(eval_result, Err):
@@ -1150,12 +1153,13 @@ class PlanBuilder:
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
 
-        warnings, error = analyzed.validate_only(runtime_var_names, jinja_context, self.evaluator.evaluate_branches)
+        evaluation = analyzed.validate_only(runtime_var_names, jinja_context, self.evaluator.evaluate_branches)
 
-        for warning in warnings:
+        for warning in evaluation.warnings:
             self.warn(warning.message, warning.rule, task_def)
 
-        if error:
+        if isinstance(evaluation.result, EvalError):
+            error = evaluation.result.diagnostic
             j2_text = source_path.read_text()
             j2_lines = j2_text.splitlines()
 

@@ -149,12 +149,12 @@ def _iter_handler_analyzed(handler: HandlerTaskDef) -> Iterator[Analyzed]:
             if isinstance(item, AnalyzedValue):
                 yield item
 
-    when = handler._raw_dict.get("when")
-    if when is not None:
-        raw_conditions = when if isinstance(when, list) else [when]
-        for cond in raw_conditions:
-            if isinstance(cond, str):
-                yield AnalyzedCondition.from_string(cond)
+    if isinstance(handler.when, AnalyzedCondition):
+        yield handler.when
+    elif isinstance(handler.when, list):
+        for cond in handler.when:
+            if isinstance(cond, AnalyzedCondition):
+                yield cond
 
 
 def _collect_used_vars(analyzed_iter: Iterator[Analyzed], out: set[str]) -> None:

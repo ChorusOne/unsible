@@ -72,9 +72,9 @@ class TaskDefBase:
     fileglob: "AnalyzedValue | None" = None
     check_mode: bool | None = None
     notify: "list[AnalyzedValue]" = field(default_factory=list)
-    failed_when: "AnalyzedCondition | None" = None
-    changed_when: "AnalyzedCondition | None" = None
-    until: "AnalyzedCondition | None" = None
+    failed_when: "AnalyzedCondition | list[AnalyzedCondition] | bool | None" = None
+    changed_when: "AnalyzedCondition | list[AnalyzedCondition] | bool | None" = None
+    until: "AnalyzedCondition | list[AnalyzedCondition] | bool | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +154,7 @@ class HandlerTaskDef:
     listen: str | None = None
     loop: "AnalyzedLoop" = None
     loop_var: str = "item"
+    when: "AnalyzedCondition | bool | list[AnalyzedCondition]" = True
     source_file: str = ""
     role: str | None = None
     _raw_dict: MarkedDict = field(default_factory=lambda: MarkedDict({}, None, None, ()), repr=False)
@@ -227,13 +228,17 @@ def _analyze_when(when_clause: Any) -> "AnalyzedCondition | bool | list[Analyzed
     return when_clause
 
 
-def _analyze_optional_condition(raw: Any) -> "AnalyzedCondition | None":
+def _analyze_optional_condition(raw: Any) -> "AnalyzedCondition | list[AnalyzedCondition] | bool | None":
     from unsible.partial_evaluation import AnalyzedCondition
 
     if raw is None:
         return None
-    if isinstance(raw, str):
+    if raw is True or raw is False:
+        return raw
+    if isinstance(raw, MarkedStr):
         return AnalyzedCondition.from_string(raw)
+    if isinstance(raw, list):
+        return [AnalyzedCondition.from_string(c) if isinstance(c, MarkedStr) else c for c in raw]
     return None
 
 
@@ -492,6 +497,7 @@ def parse_handler_def(raw: RawTask) -> HandlerTaskDef:
         listen=listen,
         loop=analyze_loop(loop),
         loop_var=loop_var,
+        when=_analyze_when(handler_dict.get("when", True)),
         source_file=raw.source_file,
         role=raw.role,
         _raw_dict=handler_dict,
