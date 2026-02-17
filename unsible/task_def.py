@@ -225,7 +225,7 @@ def _analyze_when(when_clause: Any) -> "list[AnalyzedCondition] | bool":
         return [AnalyzedCondition.from_string(when_clause)]
     if isinstance(when_clause, list):
         return [AnalyzedCondition.from_string(c) if isinstance(c, MarkedStr) else c for c in when_clause]
-    return when_clause
+    raise TypeError(f"Unsupported when clause type: {type(when_clause).__name__} (value: {when_clause!r})")
 
 
 def _analyze_optional_condition(raw: Any) -> "list[AnalyzedCondition] | bool":
@@ -239,7 +239,7 @@ def _analyze_optional_condition(raw: Any) -> "list[AnalyzedCondition] | bool":
         return [AnalyzedCondition.from_string(raw)]
     if isinstance(raw, list):
         return [AnalyzedCondition.from_string(c) if isinstance(c, MarkedStr) else c for c in raw]
-    return []
+    raise TypeError(f"Unsupported condition type: {type(raw).__name__} (value: {raw!r})")
 
 
 def _analyze_vars(vars_dict: MarkedDict) -> "dict[str, TemplateInput]":
