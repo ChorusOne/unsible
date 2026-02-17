@@ -197,9 +197,8 @@ class PlanContext:
 
         initial_scope = Scope(static_vars=initial_vars)
         self._scope_stack: list[Scope] = [initial_scope]
-        self._runtime_var_registry: dict[str, RegisteredVar] = {
-            "ansible_kernel": RegisteredVar(module=None, var_name="ansible_kernel"),
-        }
+        self._runtime_var_registry: dict[str, RegisteredVar] = {}
+        self._runtime_var_names: frozenset[str] | None = None
 
         self._resolving_context: ResolvingContext | None = None
 
