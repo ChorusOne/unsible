@@ -1,6 +1,6 @@
 import functools
 import traceback
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
 
@@ -34,6 +34,7 @@ class Unresolved:
     template: str
     missing: frozenset[str] = frozenset()
     deps: tuple["Unresolved", ...] = ()
+    render_error: Exception | None = None
 
     def all_undefined(self) -> frozenset[str]:
         result = set(self.missing)
@@ -55,6 +56,28 @@ class Unresolved:
 @functools.cache
 def _undecl(ast):
     return meta.find_undeclared_variables(ast)
+
+
+class _ExcludeKeysMapping(Mapping[str, Any]):
+    __slots__ = ("_base", "_exclude")
+
+    def __init__(self, base: Mapping[str, Any], exclude: set[str]):
+        self._base = base
+        self._exclude = exclude
+
+    def __getitem__(self, key: str) -> Any:
+        if key in self._exclude:
+            raise KeyError(key)
+        return self._base[key]
+
+    def __contains__(self, key: object) -> bool:
+        return key not in self._exclude and key in self._base
+
+    def __iter__(self):
+        return (k for k in self._base if k not in self._exclude)
+
+    def __len__(self) -> int:
+        return len(self._base) - len(self._exclude & set(self._base))
 
 
 JINJA_ENV = Environment(undefined=AnsibleUndefined)
@@ -425,6 +448,41 @@ class InvalidFieldDiagnostic(RawDiagnostic):
     chain: tuple[SourcePosition, ...] = ()
 
 
+def _walk_render_errors(value: Any) -> Iterator[Unresolved]:
+    if isinstance(value, Unresolved) and value.render_error is not None:
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _walk_render_errors(v)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _walk_render_errors(item)
+
+
+def _collect_nested_warnings(jinja_context: Any, accessed_vars: frozenset[str]) -> list[RawDiagnostic]:
+    from unsible.resolving_context import ResolvingContext as _RC
+
+    if not isinstance(jinja_context, _RC):
+        return []
+    result: list[RawDiagnostic] = []
+    for var in accessed_vars:
+        if var not in jinja_context:
+            continue
+        try:
+            resolved = jinja_context[var]
+        except (KeyError, ValueError):
+            continue
+        for u in _walk_render_errors(resolved):
+            result.append(
+                RawDiagnostic(
+                    f"When expanding '{u.var}': template '{u.template}' "
+                    f"failed to evaluate: {type(u.render_error).__name__}: {u.render_error}",
+                    builtin_rules.TEMPLATE_SYNTAX_ERROR,
+                )
+            )
+    return result
+
+
 def _unresolved_diagnostic(unresolved: list[Unresolved]) -> UndefinedVarDiagnostic:
     all_direct = frozenset(u.var for u in unresolved)
     all_undefined = frozenset().union(*(u.all_undefined() for u in unresolved))
@@ -456,7 +514,11 @@ def _validate_template_vars(
         if var not in context:
             undefined.add(var)
             continue
-        resolved = context.resolve_for_validation(var)
+        try:
+            resolved = context.resolve_for_validation(var)
+        except (UndefinedError, TypeError, ValueError, AttributeError, KeyError):
+            has_runtime_dep = True
+            continue
         if isinstance(resolved, Unresolved):
             unresolved.append(resolved)
         elif isinstance(resolved, RuntimeTemplate):
@@ -595,14 +657,19 @@ class AnalyzedValue:
         ):
             return RuntimeTemplate(raw=self.raw), warnings, None
 
+        nested = self.analysis.all_vars
+
         if self.compiled_expression is not None:
             try:
                 result = _eval_compiled_expression(jinja_env, self.compiled_expression, jinja_context)
             except UndefinedError:
+                warnings.extend(_collect_nested_warnings(jinja_context, nested))
                 return RuntimeTemplate(raw=self.raw), warnings, None
             except (TypeError, ValueError, AttributeError, KeyError) as e:
+                warnings.extend(_collect_nested_warnings(jinja_context, nested))
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
+            warnings.extend(_collect_nested_warnings(jinja_context, nested))
             if hasattr(result, "__iter__") and not isinstance(result, (str, dict, list)):
                 result = list(result)
             return Static(result), warnings, None
@@ -610,10 +677,13 @@ class AnalyzedValue:
         try:
             rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
         except UndefinedError:
+            warnings.extend(_collect_nested_warnings(jinja_context, nested))
             return RuntimeTemplate(raw=self.raw), warnings, None
         except (TypeError, ValueError, AttributeError, KeyError) as e:
+            warnings.extend(_collect_nested_warnings(jinja_context, nested))
             error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
             return Static(None), warnings, error
+        warnings.extend(_collect_nested_warnings(jinja_context, nested))
         if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, dict, list)):
             rendered = list(rendered)
         return Static(rendered), warnings, None
@@ -683,8 +753,9 @@ class AnalyzedCondition:
                     for v in self.analysis.optional_vars
                     if v in jinja_context and jinja_context.is_effectively_unresolved(v)
                 }
+                warnings.extend(_collect_nested_warnings(jinja_context, self.analysis.optional_vars))
                 if exclude:
-                    eval_context = {k: v for k, v in jinja_context.items() if k not in exclude}
+                    eval_context = _ExcludeKeysMapping(jinja_context, exclude)
 
             try:
                 result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)

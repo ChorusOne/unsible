@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any, Iterator
 
-from jinja2 import Environment
+from jinja2 import Environment, UndefinedError
 
 from unsible.partial_evaluation import (
     AnalyzedValue,
@@ -72,11 +72,13 @@ class ResolvingContext(Mapping[str, Any]):
         return self[key]
 
     def is_effectively_unresolved(self, key: str) -> bool:
-        raw = self.resolve_for_validation(key)
-        if isinstance(raw, Unresolved):
+        if key not in self._raw:
             return True
-        if isinstance(raw, (dict, list)) and self.find_missing_in_nested(key, raw):
+        resolved = self[key]
+        if isinstance(resolved, Unresolved):
             return True
+        if isinstance(resolved, (dict, list)):
+            return _has_unresolved(resolved)
         return False
 
     def find_missing_in_nested(self, key: str, value: Any) -> list[Unresolved]:
@@ -116,7 +118,7 @@ class ResolvingContext(Mapping[str, Any]):
             return value
 
         if isinstance(value, (dict, list)):
-            return self._resolve_nested(value)
+            return self._resolve_nested(value, key)
 
         if not isinstance(value, str) or ("{{" not in value and "{%" not in value):
             return value
@@ -133,9 +135,9 @@ class ResolvingContext(Mapping[str, Any]):
 
             runtime_names = frozenset(self._runtime_var_registry)
             if analyzed.analysis.uses_runtime_vars(runtime_names):
-                return value
+                return RuntimeTemplate(raw=value)
             if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
-                return value
+                return RuntimeTemplate(raw=value)
 
             required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
             missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
@@ -152,16 +154,13 @@ class ResolvingContext(Mapping[str, Any]):
             if unresolved_deps:
                 return Unresolved(var=key, template=value, deps=tuple(unresolved_deps))
 
-            try:
-                if analyzed.compiled_expression is not None:
-                    return _eval_compiled_expression(self._jinja_env, analyzed.compiled_expression, self)
-                return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
-            except Exception:
-                return value
+            if analyzed.compiled_expression is not None:
+                return _eval_compiled_expression(self._jinja_env, analyzed.compiled_expression, self)
+            return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
         finally:
             self._resolving.discard(key)
 
-    def _resolve_nested(self, value: Any) -> Any:
+    def _resolve_nested(self, value: Any, path: str) -> Any:
         if isinstance(value, str):
             if "{{" not in value and "{%" not in value:
                 return value
@@ -176,16 +175,35 @@ class ResolvingContext(Mapping[str, Any]):
             if analyzed.analysis.uses_runtime_lookups(self._safe_lookup_names):
                 return value
 
+            required = analyzed.analysis.all_vars - analyzed.analysis.optional_vars
+            missing = frozenset(v for v in required if v not in self._raw and v not in runtime_names)
+            if missing:
+                return Unresolved(var=path, template=value, missing=missing)
+
+            unresolved_deps: list[Unresolved] = []
+            for var in required:
+                try:
+                    dep = self[var]
+                except (KeyError, ValueError):
+                    return Unresolved(var=path, template=value, missing=frozenset({var}))
+                if isinstance(dep, Unresolved):
+                    unresolved_deps.append(dep)
+                elif isinstance(dep, RuntimeTemplate):
+                    return RuntimeTemplate(raw=value)
+            if unresolved_deps:
+                return Unresolved(var=path, template=value, deps=tuple(unresolved_deps))
+
             try:
                 return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
-            except Exception:
-                return value
+            except (UndefinedError, TypeError, ValueError, AttributeError) as e:
+                return Unresolved(var=path, template=value, missing=frozenset(), render_error=e)
 
         elif isinstance(value, dict):
             dict_changed = False
             dict_result: dict[str, Any] = {}
             for k, v in value.items():
-                new_v = self._resolve_nested(v)
+                sub_path = f"{path}.{k}"
+                new_v = self._resolve_nested(v, sub_path)
                 if new_v is not v:
                     dict_changed = True
                 dict_result[k] = new_v
@@ -194,8 +212,9 @@ class ResolvingContext(Mapping[str, Any]):
         elif isinstance(value, list):
             list_changed = False
             list_result: list[Any] = []
-            for item in value:
-                new_item = self._resolve_nested(item)
+            for i, item in enumerate(value):
+                sub_path = f"{path}[{i}]"
+                new_item = self._resolve_nested(item, sub_path)
                 if new_item is not item:
                     list_changed = True
                 list_result.append(new_item)
@@ -203,3 +222,13 @@ class ResolvingContext(Mapping[str, Any]):
 
         else:
             return value
+
+
+def _has_unresolved(value: Any) -> bool:
+    if isinstance(value, Unresolved):
+        return True
+    if isinstance(value, dict):
+        return any(_has_unresolved(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_unresolved(item) for item in value)
+    return False

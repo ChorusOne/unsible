@@ -3,6 +3,7 @@ import pytest
 from tests.helpers import build_from_dicts, make_builder, make_context
 from unsible.errors import Ok
 from unsible.lib import AnsibleUndefined
+from unsible.partial_evaluation import RuntimeTemplate, Unresolved
 
 
 @pytest.fixture
@@ -247,8 +248,10 @@ def test_transitive_runtime_dep_not_evaluated():
 
     result = ctx.build_context()
     assert result["peers_static"] == ["peer1", "peer2"]
-    assert result["peers_from_lookup"] == "{{ lookup('custom_plugin', 'arg') }}"
-    assert result["all_peers"] == "{{ peers_from_lookup + peers_static }}"
+    assert isinstance(result["peers_from_lookup"], RuntimeTemplate)
+    assert result["peers_from_lookup"].raw == "{{ lookup('custom_plugin', 'arg') }}"
+    assert isinstance(result["all_peers"], RuntimeTemplate)
+    assert result["all_peers"].raw == "{{ peers_from_lookup + peers_static }}"
 
 
 def test_vars_proxy_resolves_static_key():
@@ -423,3 +426,124 @@ def test_vars_proxy_is_defined_check_true_when_exists():
     assert isinstance(result, Ok), result
     plan = result.value
     assert len(plan.tasks) == 1
+
+
+def test_nested_dict_with_missing_var_is_effectively_unresolved():
+    ctx = _make_ctx(
+        group_vars={
+            "config": {
+                "host": "localhost",
+                "port": "{{ undefined_port }}",
+            },
+        }
+    )
+
+    result = ctx.build_context()
+    resolved = result["config"]
+    assert isinstance(resolved, dict)
+    assert resolved["host"] == "localhost"
+    assert isinstance(resolved["port"], Unresolved)
+    assert result.is_effectively_unresolved("config")
+
+
+def test_nested_dict_missing_var_is_not_defined_evaluates():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "config": {
+                "host": "localhost",
+                "port": "{{ undefined_port }}",
+            },
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {
+            "debug": {"msg": "config not defined"},
+            "when": "config is not defined",
+        },
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), result
+    plan = result.value
+    assert len(plan.tasks) == 1
+    assert plan.tasks[0].args.msg == "config not defined"
+
+
+def test_nested_dict_type_error_emits_diagnostic():
+    ctx = _make_ctx(
+        group_vars={
+            "prefix": "http://",
+            "ports": [8080, 9090],
+            "config": {
+                "endpoint": "{{ prefix + ports }}",
+            },
+        }
+    )
+
+    result = ctx.build_context()
+    resolved = result["config"]
+    assert isinstance(resolved, dict)
+    assert isinstance(resolved["endpoint"], Unresolved)
+
+    endpoint = resolved["endpoint"]
+    assert "endpoint" in endpoint.var
+    assert "prefix + ports" in endpoint.template
+    assert isinstance(endpoint.render_error, TypeError)
+
+
+def test_nested_dict_valid_field_access_works_despite_sibling_error():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={
+            "prefix": "http://",
+            "ports": [8080, 9090],
+            "config": {
+                "host": "localhost",
+                "endpoint": "{{ prefix + ports }}",
+            },
+        },
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {"debug": {"msg": "{{ config.host }}"}},
+    ]
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), result
+    plan = result.value
+    assert plan.tasks[0].args.msg == "localhost"
+
+
+def test_resolve_nested_runtime_dep_returns_runtime_template():
+    ctx = _make_ctx(
+        group_vars={
+            "base": "{{ lookup('custom', 'arg') }}",
+            "config": {
+                "val": "{{ base }}",
+            },
+        }
+    )
+
+    result = ctx.build_context()
+    assert isinstance(result["base"], RuntimeTemplate)
+    resolved = result["config"]
+    assert isinstance(resolved, dict)
+    assert isinstance(resolved["val"], RuntimeTemplate)
