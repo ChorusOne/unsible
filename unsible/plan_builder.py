@@ -1126,8 +1126,15 @@ class PlanBuilder:
 
         jinja_context = self.ctx.build_context()
         runtime_var_names = frozenset(self.ctx.runtime_vars)
+        runtime_var_registry = self.ctx.runtime_vars
 
-        evaluation = analyzed.validate_only(runtime_var_names, jinja_context, self.evaluator.evaluate_branches)
+        evaluation = analyzed.validate_only(
+            jinja_context,
+            runtime_var_names,
+            runtime_var_registry,
+            self.evaluator.evaluate_branches,
+            self.evaluator.safe_lookup_names,
+        )
 
         for warning in evaluation.warnings:
             self.warn(warning.message, warning.rule, task_def)

@@ -768,14 +768,23 @@ class AnalyzedValue:
 
     def validate_only(
         self,
-        available_vars: frozenset[str],
         context: "ResolvingContext",
+        runtime_var_names: frozenset[str],
+        runtime_var_registry: dict[str, RegisteredVar],
         evaluate_branches: bool,
+        safe_lookup_names: frozenset[str] = frozenset(),
     ) -> Evaluation:
         if not self.analysis.has_templates:
             return Evaluation(Static(None))
 
-        warnings, error, _ = _validate_template_vars(self.analysis, context, available_vars, {}, evaluate_branches)
+        warnings, error, _ = _validate_template_vars(
+            self.analysis,
+            context,
+            runtime_var_names,
+            runtime_var_registry,
+            evaluate_branches,
+            safe_lookup_names,
+        )
         if error:
             return Evaluation(EvalError(error), tuple(warnings))
         return Evaluation(Static(None), tuple(warnings))
