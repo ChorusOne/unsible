@@ -1635,7 +1635,7 @@ class PartialEvaluator:
 
     def evaluate_condition(
         self,
-        when_clause: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+        when_clause: "list[AnalyzedCondition] | bool",
         jinja_context: "ResolvingContext",
         runtime_var_names: frozenset[str],
         runtime_var_registry: dict[str, RegisteredVar],
@@ -1647,8 +1647,10 @@ class PartialEvaluator:
         if when_clause is False or when_clause is None:
             return Evaluation(Static(False))
 
-        if isinstance(when_clause, AnalyzedCondition):
-            return when_clause.evaluate(
+        all_warnings: list[RawDiagnostic] = []
+        has_runtime = False
+        for clause in when_clause:
+            sub = clause.evaluate(
                 self.jinja_env,
                 jinja_context,
                 runtime_var_names,
@@ -1656,28 +1658,16 @@ class PartialEvaluator:
                 self.evaluate_branches,
                 self.safe_lookup_names,
             )
+            all_warnings.extend(sub.warnings)
+            match sub.result:
+                case EvalError():
+                    return Evaluation(sub.result, tuple(all_warnings))
+                case Static(value=False):
+                    return Evaluation(Static(False), tuple(all_warnings))
+                case RuntimeTemplate():
+                    has_runtime = True
 
-        if isinstance(when_clause, list):
-            all_warnings: list[RawDiagnostic] = []
-            has_runtime = False
-            for clause in when_clause:
-                sub = self.evaluate_condition(clause, jinja_context, runtime_var_names, runtime_var_registry, role)
-                all_warnings.extend(sub.warnings)
-                match sub.result:
-                    case EvalError():
-                        return Evaluation(sub.result, tuple(all_warnings))
-                    case Static(value=False):
-                        return Evaluation(Static(False), tuple(all_warnings))
-                    case RuntimeTemplate():
-                        has_runtime = True
-
-            if has_runtime:
-                return Evaluation(
-                    RuntimeTemplate(raw=[c.raw if isinstance(c, AnalyzedCondition) else c for c in when_clause]),
-                    tuple(all_warnings),
-                )
-            return Evaluation(Static(True), tuple(all_warnings))
-
-        return Evaluation(
-            EvalError(RawDiagnostic(f"Can't handle when_clause {when_clause}", builtin_rules.INVALID_TASK))
-        )
+        if has_runtime:
+            raw: Any = when_clause[0].raw if len(when_clause) == 1 else [c.raw for c in when_clause]
+            return Evaluation(RuntimeTemplate(raw=raw), tuple(all_warnings))
+        return Evaluation(Static(True), tuple(all_warnings))

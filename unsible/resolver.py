@@ -149,9 +149,7 @@ def _iter_handler_analyzed(handler: HandlerTaskDef) -> Iterator[Analyzed]:
             if isinstance(item, AnalyzedValue):
                 yield item
 
-    if isinstance(handler.when, AnalyzedCondition):
-        yield handler.when
-    elif isinstance(handler.when, list):
+    if isinstance(handler.when, list):
         for cond in handler.when:
             if isinstance(cond, AnalyzedCondition):
                 yield cond

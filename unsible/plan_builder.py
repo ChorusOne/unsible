@@ -1,4 +1,3 @@
-from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -69,12 +68,8 @@ from unsible.task_types import (
 
 
 def _when_clause_lines(
-    analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+    analyzed_when: "list[AnalyzedCondition] | bool",
 ) -> frozenset[int] | None:
-    if isinstance(analyzed_when, AnalyzedCondition):
-        start = analyzed_when.raw.mark.line
-        num_lines = analyzed_when.raw.count("\n") + 1
-        return frozenset(range(start, start + num_lines))
     if isinstance(analyzed_when, list):
         lines: set[int] = set()
         for cond in analyzed_when:
@@ -273,18 +268,17 @@ class PlanBuilder:
             analyzed_when = task_def.when
 
             if has_loop:
-                when_conditions: Sequence[AnalyzedCondition | bool]
-                if isinstance(analyzed_when, list):
-                    when_conditions = analyzed_when
-                else:
-                    when_conditions = [analyzed_when]
+                if analyzed_when is False:
+                    return Ok([])
 
-                for condition in when_conditions:
-                    if condition is False:
-                        return Ok([])
-                    if isinstance(condition, AnalyzedCondition):
+                if isinstance(analyzed_when, list):
+                    for condition in analyzed_when:
+                        if condition is False:
+                            return Ok([])
+                        if not isinstance(condition, AnalyzedCondition):
+                            continue
                         if task_def.loop_var not in condition.analysis.all_vars:
-                            cond_result = self._evaluate_condition(condition, task_def)
+                            cond_result = self._evaluate_condition([condition], task_def)
                             if (
                                 isinstance(cond_result, Ok)
                                 and isinstance(cond_result.value, Static)
@@ -377,7 +371,7 @@ class PlanBuilder:
                 return Ok(self.ctx.resolve_fileglob(str(pattern)))
 
     def _evaluate_condition_and_execute(
-        self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
+        self, task_def: TaskDef, analyzed_when: "list[AnalyzedCondition] | bool"
     ) -> Result[list[ResolvedTask]] | None:
         cond_result = self._evaluate_condition(analyzed_when, task_def)
         if isinstance(cond_result, Err):
@@ -396,11 +390,7 @@ class PlanBuilder:
 
         return self._process_single(task_def, resolved_when)
 
-    def _get_when_vars(self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]") -> set[str]:
-        if isinstance(analyzed_when, bool):
-            return set()
-        if isinstance(analyzed_when, AnalyzedCondition):
-            return set(analyzed_when.analysis.all_vars)
+    def _get_when_vars(self, analyzed_when: "list[AnalyzedCondition] | bool") -> set[str]:
         if isinstance(analyzed_when, list):
             result: set[str] = set()
             for c in analyzed_when:
@@ -411,9 +401,9 @@ class PlanBuilder:
 
     def _combine_when_conditions(
         self,
-        parent_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
-        child_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
-    ) -> "AnalyzedCondition | bool | list[AnalyzedCondition]":
+        parent_when: "list[AnalyzedCondition] | bool",
+        child_when: "list[AnalyzedCondition] | bool",
+    ) -> "list[AnalyzedCondition] | bool":
         if parent_when is True:
             return child_when
         if child_when is True:
@@ -423,24 +413,14 @@ class PlanBuilder:
 
         if isinstance(parent_when, list):
             conditions.extend(parent_when)
-        elif parent_when is not False:
-            conditions.append(parent_when)
 
         if isinstance(child_when, list):
             conditions.extend(child_when)
-        elif child_when is not False:
-            conditions.append(child_when)
 
-        if not conditions:
-            return False
-
-        if len(conditions) == 1:
-            return conditions[0]
-
-        return conditions
+        return conditions if conditions else False
 
     def _process_with_loop(
-        self, task_def: TaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
+        self, task_def: TaskDef, analyzed_when: "list[AnalyzedCondition] | bool"
     ) -> Result[list[ResolvedTask]]:
         analyzed_loop: StaticLoop | TemplateListLoop | None = task_def.loop
         loop_var = task_def.loop_var
@@ -471,7 +451,7 @@ class PlanBuilder:
         loop_items: list,
         loop_var: str,
         task_vars_dict: dict,
-        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+        analyzed_when: "list[AnalyzedCondition] | bool",
     ) -> Result[list[ResolvedTask]]:
         if task_def.register and len(loop_items) == 0:
             self.ctx.register_static_var_global(task_def.register, {"results": [], "changed": False})
@@ -494,7 +474,7 @@ class PlanBuilder:
         item: Any,
         loop_var: str,
         task_vars_dict: dict,
-        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+        analyzed_when: "list[AnalyzedCondition] | bool",
     ) -> Result[list[ResolvedTask] | None]:
         with self.ctx.scoped(vars={loop_var: item}):
             vars_result = self._evaluate_vars_dict(task_vars_dict, stripped_task_def)
@@ -517,7 +497,7 @@ class PlanBuilder:
         analyzed_items: list,
         loop_var: str,
         task_vars_dict: dict,
-        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+        analyzed_when: "list[AnalyzedCondition] | bool",
     ) -> Result[list[ResolvedTask]]:
         is_expression = isinstance(raw, str)
 
@@ -583,7 +563,7 @@ class PlanBuilder:
         raw: list | str,
         loop_var: str,
         task_vars_dict: dict,
-        analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]",
+        analyzed_when: "list[AnalyzedCondition] | bool",
     ) -> Result[list[ResolvedTask]]:
         with self.ctx.scoped(runtime_vars=[loop_var]):
             vars_result = self._evaluate_vars_dict(task_vars_dict, task_def)
@@ -620,7 +600,7 @@ class PlanBuilder:
             )
 
     def _process_block_with_when(
-        self, task_def: BlockTaskDef, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]"
+        self, task_def: BlockTaskDef, analyzed_when: "list[AnalyzedCondition] | bool"
     ) -> Result[list[ResolvedTask]]:
         child_result = self._process_child_task_defs(task_def.block_tasks, parent_when=analyzed_when)
         if isinstance(child_result, Err):
@@ -907,9 +887,7 @@ class PlanBuilder:
         self, module: str, resolved_args: Any, when: bool | RuntimeTemplate | list, task_def: TaskDef
     ) -> Result[list[ResolvedTask]]:
         for cond in (task_def.failed_when, task_def.changed_when, task_def.until):
-            if isinstance(cond, AnalyzedCondition):
-                self._track_used_vars_from_analysis(cond.analysis)
-            elif isinstance(cond, list):
+            if isinstance(cond, list):
                 for c in cond:
                     if isinstance(c, AnalyzedCondition):
                         self._track_used_vars_from_analysis(c.analysis)
@@ -1001,9 +979,7 @@ class PlanBuilder:
                     if isinstance(item, AnalyzedValue):
                         self._track_used_vars(item)
 
-            if isinstance(handler_def.when, AnalyzedCondition):
-                self._track_used_vars(handler_def.when)
-            elif isinstance(handler_def.when, list):
+            if isinstance(handler_def.when, list):
                 for cond in handler_def.when:
                     if isinstance(cond, AnalyzedCondition):
                         self._track_used_vars(cond)
@@ -1044,7 +1020,7 @@ class PlanBuilder:
     def _process_child_task_defs(
         self,
         task_defs: list[TaskDef],
-        parent_when: "AnalyzedCondition | bool | list[AnalyzedCondition] | None" = None,
+        parent_when: "list[AnalyzedCondition] | bool | None" = None,
     ) -> Result[list[BlockTask]]:
         parsed_tasks: list[BlockTask] = []
         for task_def in task_defs:
@@ -1119,11 +1095,9 @@ class PlanBuilder:
         return Ok(evaluation.result)
 
     def _evaluate_condition(
-        self, analyzed_when: "AnalyzedCondition | bool | list[AnalyzedCondition]", task_def: TaskDef
+        self, analyzed_when: "list[AnalyzedCondition] | bool", task_def: TaskDef
     ) -> Result[EvalResult]:
-        if isinstance(analyzed_when, AnalyzedCondition):
-            self._track_used_vars(analyzed_when)
-        elif isinstance(analyzed_when, list):
+        if isinstance(analyzed_when, list):
             for cond in analyzed_when:
                 if isinstance(cond, AnalyzedCondition):
                     self._track_used_vars(cond)
@@ -1229,7 +1203,7 @@ class PlanBuilder:
                 if leaf.analysis.all_vars & runtime_names:
                     continue
 
-                cond_result = self._evaluate_condition(leaf, task_def)
+                cond_result = self._evaluate_condition([leaf], task_def)
                 if (
                     isinstance(cond_result, Ok)
                     and isinstance(cond_result.value, Static)

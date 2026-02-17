@@ -63,7 +63,7 @@ class TaskDefBase:
     _raw_dict: MarkedDict = field(repr=False)
     role: str | None = None
     name: str | None = None
-    when: "AnalyzedCondition | bool | list[AnalyzedCondition]" = True
+    when: "list[AnalyzedCondition] | bool" = True
     register: str | None = None
     vars: "dict[str, TemplateInput]" = field(default_factory=dict)
     loop: "AnalyzedLoop" = None
@@ -72,9 +72,9 @@ class TaskDefBase:
     fileglob: "AnalyzedValue | None" = None
     check_mode: bool | None = None
     notify: "list[AnalyzedValue]" = field(default_factory=list)
-    failed_when: "AnalyzedCondition | list[AnalyzedCondition] | bool | None" = None
-    changed_when: "AnalyzedCondition | list[AnalyzedCondition] | bool | None" = None
-    until: "AnalyzedCondition | list[AnalyzedCondition] | bool | None" = None
+    failed_when: "list[AnalyzedCondition] | bool" = field(default_factory=list)
+    changed_when: "list[AnalyzedCondition] | bool" = field(default_factory=list)
+    until: "list[AnalyzedCondition] | bool" = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +154,7 @@ class HandlerTaskDef:
     listen: str | None = None
     loop: "AnalyzedLoop" = None
     loop_var: str = "item"
-    when: "AnalyzedCondition | bool | list[AnalyzedCondition]" = True
+    when: "list[AnalyzedCondition] | bool" = True
     source_file: str = ""
     role: str | None = None
     _raw_dict: MarkedDict = field(default_factory=lambda: MarkedDict({}, None, None, ()), repr=False)
@@ -216,30 +216,30 @@ def _normalize_loop(task_dict: MarkedDict) -> tuple[list | str | None, str]:
     return None, loop_var
 
 
-def _analyze_when(when_clause: Any) -> "AnalyzedCondition | bool | list[AnalyzedCondition]":
+def _analyze_when(when_clause: Any) -> "list[AnalyzedCondition] | bool":
     from unsible.partial_evaluation import AnalyzedCondition
 
     if when_clause is True or when_clause is False or when_clause is None:
         return when_clause if when_clause is not None else False
     if isinstance(when_clause, MarkedStr):
-        return AnalyzedCondition.from_string(when_clause)
+        return [AnalyzedCondition.from_string(when_clause)]
     if isinstance(when_clause, list):
         return [AnalyzedCondition.from_string(c) if isinstance(c, MarkedStr) else c for c in when_clause]
     return when_clause
 
 
-def _analyze_optional_condition(raw: Any) -> "AnalyzedCondition | list[AnalyzedCondition] | bool | None":
+def _analyze_optional_condition(raw: Any) -> "list[AnalyzedCondition] | bool":
     from unsible.partial_evaluation import AnalyzedCondition
 
     if raw is None:
-        return None
+        return []
     if raw is True or raw is False:
         return raw
     if isinstance(raw, MarkedStr):
-        return AnalyzedCondition.from_string(raw)
+        return [AnalyzedCondition.from_string(raw)]
     if isinstance(raw, list):
         return [AnalyzedCondition.from_string(c) if isinstance(c, MarkedStr) else c for c in raw]
-    return None
+    return []
 
 
 def _analyze_vars(vars_dict: MarkedDict) -> "dict[str, TemplateInput]":
