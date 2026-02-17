@@ -177,8 +177,8 @@ def prepare_play(play: ParsedPlay, inv: Inventory, extra_vars: dict = {}) -> Pre
 
     def resolve_hostvars(hostname: str) -> dict:
         if hostname in host_vars:
-            return host_vars[hostname]
-        return get_merged_host_vars(inv, hostname, playbook_dir=playbook_dir)
+            return {**host_vars[hostname], **extra_vars}
+        return {**get_merged_host_vars(inv, hostname, playbook_dir=playbook_dir), **extra_vars}
 
     hostvars = AnsibleHostvarsProxy(frozenset(inv.hosts), resolve_hostvars)
 

@@ -662,9 +662,6 @@ class AnalyzedValue:
         if self.compiled_expression is not None:
             try:
                 result = _eval_compiled_expression(jinja_env, self.compiled_expression, jinja_context)
-            except UndefinedError:
-                warnings.extend(_collect_nested_warnings(jinja_context, nested))
-                return RuntimeTemplate(raw=self.raw), warnings, None
             except (TypeError, ValueError, AttributeError, KeyError) as e:
                 warnings.extend(_collect_nested_warnings(jinja_context, nested))
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
@@ -676,9 +673,6 @@ class AnalyzedValue:
 
         try:
             rendered = _render_compiled_template(jinja_env, self.compiled_template, jinja_context)
-        except UndefinedError:
-            warnings.extend(_collect_nested_warnings(jinja_context, nested))
-            return RuntimeTemplate(raw=self.raw), warnings, None
         except (TypeError, ValueError, AttributeError, KeyError) as e:
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
             error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
@@ -759,8 +753,6 @@ class AnalyzedCondition:
 
             try:
                 result = _eval_compiled_expression(jinja_env, compiled_expr, eval_context)
-            except UndefinedError:
-                return RuntimeTemplate(raw=self.raw), warnings, None
             except (TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(self.raw, self.analysis.all_vars, jinja_context, jinja_env, e)
                 return Static(None), warnings, error
