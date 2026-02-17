@@ -131,10 +131,7 @@ class ResolvingContext(Mapping[str, Any]):
 
         unresolved_deps: list[Unresolved] = []
         for var in required:
-            try:
-                dep = self[var]
-            except (KeyError, ValueError):
-                return Unresolved(var=key, template=value, missing=frozenset({var}))
+            dep = self[var]
             if isinstance(dep, Unresolved):
                 unresolved_deps.append(dep)
             elif isinstance(dep, RuntimeTemplate):
@@ -161,7 +158,12 @@ class ResolvingContext(Mapping[str, Any]):
 
         if key in self._resolving:
             chain = " -> ".join(self._resolving)
-            raise ValueError(f"Circular variable reference: {chain} -> {key}")
+            return Unresolved(
+                var=key,
+                template=value,
+                missing=frozenset(),
+                render_error=ValueError(f"Circular variable reference: {chain} -> {key}"),
+            )
 
         self._resolving.add(key)
         try:

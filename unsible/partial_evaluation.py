@@ -523,10 +523,7 @@ def _collect_nested_warnings(jinja_context: Any, accessed_vars: frozenset[str]) 
     for var in accessed_vars:
         if var not in jinja_context:
             continue
-        try:
-            resolved = jinja_context[var]
-        except (KeyError, ValueError):
-            continue
+        resolved = jinja_context[var]
         for u in _walk_render_errors(resolved):
             result.append(
                 RawDiagnostic(
@@ -569,11 +566,7 @@ def _validate_template_vars(
         if var not in context:
             undefined.add(var)
             continue
-        try:
-            resolved = context.resolve_for_validation(var)
-        except (UndefinedError, TypeError, ValueError, AttributeError, KeyError):
-            has_runtime_dep = True
-            continue
+        resolved = context.resolve_for_validation(var)
         if isinstance(resolved, Unresolved):
             if resolved.render_error is not None:
                 has_runtime_dep = True
