@@ -231,7 +231,7 @@ class PlanBuilder:
         self.ctx.current_task_def = task_def
 
         if task_def.fileglob:
-            with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
+            with self.ctx.scoped(role=task_def.role):
                 fg_result = self._resolve_fileglob(task_def)
             if isinstance(fg_result, Err):
                 return fg_result
@@ -241,7 +241,7 @@ class PlanBuilder:
 
         first_found_vars: dict[str, Any] = {}
         if task_def.first_found:
-            with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
+            with self.ctx.scoped(role=task_def.role):
                 ff_result = self._resolve_first_found(task_def)
             if isinstance(ff_result, Err):
                 return ff_result
@@ -277,29 +277,23 @@ class PlanBuilder:
                 return vars_result
             evaluated_vars = {**first_found_vars, **vars_result.value}
 
-        needs_scope = (
-            evaluated_vars
-            or (task_def.role is not None and task_def.role != self.ctx.role)
-            or task_def.source_file != self.ctx.source_file
-        )
-        with (
-            self.ctx.scoped(role=task_def.role, source_file=task_def.source_file, vars=evaluated_vars)
-            if needs_scope
-            else nullcontext()
-        ):
-            if has_loop:
-                return self._process_with_loop(task_def, analyzed_when)
+        needs_scope = evaluated_vars or (task_def.role is not None and task_def.role != self.ctx.role)
+        needs_source_file = task_def.source_file != self.ctx.source_file
+        with self.ctx.scoped(role=task_def.role, vars=evaluated_vars) if needs_scope else nullcontext():
+            with self.ctx.with_source_file(task_def.source_file) if needs_source_file else nullcontext():
+                if has_loop:
+                    return self._process_with_loop(task_def, analyzed_when)
 
-            if isinstance(task_def, BlockTaskDef):
-                return self._process_block_with_when(task_def, analyzed_when)
+                if isinstance(task_def, BlockTaskDef):
+                    return self._process_block_with_when(task_def, analyzed_when)
 
-            result = self._evaluate_condition_and_execute(task_def, analyzed_when)
-            if result is None:
-                if task_def.register:
-                    skipped_result = {"skipped": True, "changed": False}
-                    self.ctx.register_static_var_global(task_def.register, skipped_result)
-                return Ok([])
-            return result
+                result = self._evaluate_condition_and_execute(task_def, analyzed_when)
+                if result is None:
+                    if task_def.register:
+                        skipped_result = {"skipped": True, "changed": False}
+                        self.ctx.register_static_var_global(task_def.register, skipped_result)
+                    return Ok([])
+                return result
 
     def _evaluate_vars_dict(self, task_vars_dict: dict, task_def: TaskDef) -> Result[dict[str, Any]]:
         if not task_vars_dict:
@@ -408,27 +402,26 @@ class PlanBuilder:
             deferred_vars = deferred_vars | {task_def.loop_var}
 
         remaining: list[AnalyzedCondition] = []
-        with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
-            for condition in conditions:
-                if condition is False:
-                    return Ok(False)
-                if not isinstance(condition, AnalyzedCondition):
-                    remaining.append(condition)
-                    continue
-                if condition.analysis.all_vars & deferred_vars:
-                    remaining.append(condition)
-                    continue
+        for condition in conditions:
+            if condition is False:
+                return Ok(False)
+            if not isinstance(condition, AnalyzedCondition):
+                remaining.append(condition)
+                continue
+            if condition.analysis.all_vars & deferred_vars:
+                remaining.append(condition)
+                continue
 
-                cond_result = self._evaluate_condition([condition], task_def)
-                if isinstance(cond_result, Err):
-                    return cond_result
-                match cond_result.value:
-                    case Static(value=False):
-                        return Ok(False)
-                    case Static(value=True):
-                        pass
-                    case _:
-                        remaining.append(condition)
+            cond_result = self._evaluate_condition([condition], task_def)
+            if isinstance(cond_result, Err):
+                return cond_result
+            match cond_result.value:
+                case Static(value=False):
+                    return Ok(False)
+                case Static(value=True):
+                    pass
+                case _:
+                    remaining.append(condition)
 
         if not remaining:
             return Ok(True)
@@ -670,7 +663,7 @@ class PlanBuilder:
     ) -> Result[list[ResolvedTask]]:
         rel_included_path = task_def.children_source or task_def.source_file
 
-        with self.ctx.scoped(source_file=rel_included_path):
+        with self.ctx.with_source_file(rel_included_path):
             child_result = self._process_child_task_defs(task_def.children)
             if isinstance(child_result, Err):
                 return child_result
@@ -734,7 +727,7 @@ class PlanBuilder:
         )
         self.warnings.extend(child_warnings)
 
-        with self.ctx.scoped(source_file=rel_included_path):
+        with self.ctx.with_source_file(rel_included_path):
             child_result = self._process_child_task_defs(child_defs)
             if isinstance(child_result, Err):
                 return child_result
@@ -1010,7 +1003,10 @@ class PlanBuilder:
 
     def _process_handler(self, handler_def: HandlerTaskDef) -> Result[ResolvedHandler]:
         runtime_vars = [handler_def.loop_var] if handler_def.loop is not None else []
-        with self.ctx.scoped(role=handler_def.role, source_file=handler_def.source_file, runtime_vars=runtime_vars):
+        with (
+            self.ctx.scoped(role=handler_def.role, runtime_vars=runtime_vars),
+            self.ctx.with_source_file(handler_def.source_file),
+        ):
             if isinstance(handler_def.loop, TemplateListLoop):
                 for item in handler_def.loop.analyzed_items:
                     if isinstance(item, AnalyzedValue):

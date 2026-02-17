@@ -1,7 +1,7 @@
 import functools
 import traceback
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar
 
 from jinja2 import Environment, UndefinedError, meta, nodes
@@ -230,14 +230,14 @@ class SourcePosition:
 @dataclass(frozen=True, slots=True)
 class VarAccess:
     positions: tuple[SourcePosition, ...]
+    fields: tuple[str, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "fields", tuple(p.name for p in self.positions[1:]))
 
     @property
     def var_name(self) -> str:
         return self.positions[0].name
-
-    @property
-    def fields(self) -> tuple[str, ...]:
-        return tuple(p.name for p in self.positions[1:])
 
     @property
     def key(self) -> tuple[str, tuple[str, ...]]:

@@ -110,7 +110,6 @@ class Scope:
     runtime_vars: list[str] = field(default_factory=list)
     pushed_cache: bool = False
     role: str | None = None
-    source_file: str | None = None
 
 
 def make_jinja_env(playbook_dir: str) -> Environment:
@@ -197,6 +196,7 @@ class PlanContext:
 
         initial_scope = Scope(static_vars=initial_vars)
         self._scope_stack: list[Scope] = [initial_scope]
+        self._source_file_stack: list[str | None] = [None]
         self._runtime_var_registry: dict[str, RegisteredVar] = {}
         self._runtime_var_names: frozenset[str] | None = None
 
@@ -230,7 +230,6 @@ class PlanContext:
         vars: dict[str, Any] | None = None,
         runtime_vars: list[str] | None = None,
         role: str | None = None,
-        source_file: str | None = None,
     ):
         parent = self._scope_stack[-1]
 
@@ -255,7 +254,6 @@ class PlanContext:
             runtime_vars=runtime_vars_list,
             pushed_cache=pushed_cache,
             role=effective_role,
-            source_file=source_file if source_file is not None else parent.source_file,
         )
         self._scope_stack.append(new_scope)
 
@@ -275,13 +273,20 @@ class PlanContext:
         vars: dict[str, Any] | None = None,
         runtime_vars: list[str] | None = None,
         role: str | None = None,
-        source_file: str | None = None,
     ):
-        self.push_scope(vars=vars, runtime_vars=runtime_vars, role=role, source_file=source_file)
+        self.push_scope(vars=vars, runtime_vars=runtime_vars, role=role)
         try:
             yield
         finally:
             self.pop_scope()
+
+    @contextmanager
+    def with_source_file(self, source_file: str | None):
+        self._source_file_stack.append(source_file)
+        try:
+            yield
+        finally:
+            self._source_file_stack.pop()
 
     @property
     def current_scope(self) -> Scope:
@@ -308,7 +313,7 @@ class PlanContext:
 
     @property
     def source_file(self) -> str | None:
-        return self.current_scope.source_file
+        return self._source_file_stack[-1]
 
     def register_static_var(self, name: str, value: Any):
         self.current_scope.static_vars[name] = value
