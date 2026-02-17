@@ -250,31 +250,22 @@ class PlanBuilder:
         analyzed_when = task_def.when
 
         # Pre-evaluate when: conditions that don't depend on task vars or the
-        # loop var. If any is provably False, skip before evaluating vars:
-        # (vars: is evaluated before when: because task vars are in scope for
-        # when:, but vars may reference things that only exist when the task
-        # runs — e.g. a registered var from a sibling also skipped by the same
-        # block-level when:.)
+        # loop var. Produces a reduced when: for downstream:
+        # - False in any invariant condition → skip task entirely
+        # - True → drop (already satisfied)
+        # - Runtime/unknown → keep for second pass
+        # - Deferred (references task/loop vars) → keep as-is
+        # This avoids re-evaluating invariant conditions inside
+        # _evaluate_condition_and_execute or per loop iteration.
         if isinstance(analyzed_when, list) and not isinstance(task_def, BlockTaskDef):
-            deferred_vars: frozenset[str] = frozenset(task_def.vars) if task_def.vars else frozenset()
-            if has_loop:
-                deferred_vars = deferred_vars | {task_def.loop_var}
-
-            with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
-                for condition in analyzed_when:
-                    if condition is False:
-                        return Ok([])
-                    if not isinstance(condition, AnalyzedCondition):
-                        continue
-                    if condition.analysis.all_vars & deferred_vars:
-                        continue
-                    cond_result = self._evaluate_condition([condition], task_def)
-                    if isinstance(cond_result, Err):
-                        return cond_result
-                    if isinstance(cond_result.value, Static) and cond_result.value.value is False:
-                        if task_def.register:
-                            self.ctx.register_static_var_global(task_def.register, {"skipped": True, "changed": False})
-                        return Ok([])
+            reduced = self._reduce_when_conditions(analyzed_when, task_def, has_loop)
+            if isinstance(reduced, Err):
+                return reduced
+            analyzed_when = reduced.value
+            if analyzed_when is False:
+                if task_def.register:
+                    self.ctx.register_static_var_global(task_def.register, {"skipped": True, "changed": False})
+                return Ok([])
         elif analyzed_when is False:
             return Ok([])
 
@@ -405,6 +396,43 @@ class PlanBuilder:
                     result.update(c.analysis.all_vars)
             return result
         return set()
+
+    def _reduce_when_conditions(
+        self,
+        conditions: list[AnalyzedCondition],
+        task_def: TaskDef,
+        has_loop: bool,
+    ) -> "Result[list[AnalyzedCondition] | bool]":
+        deferred_vars: frozenset[str] = frozenset(task_def.vars) if task_def.vars else frozenset()
+        if has_loop:
+            deferred_vars = deferred_vars | {task_def.loop_var}
+
+        remaining: list[AnalyzedCondition] = []
+        with self.ctx.scoped(role=task_def.role, source_file=task_def.source_file):
+            for condition in conditions:
+                if condition is False:
+                    return Ok(False)
+                if not isinstance(condition, AnalyzedCondition):
+                    remaining.append(condition)
+                    continue
+                if condition.analysis.all_vars & deferred_vars:
+                    remaining.append(condition)
+                    continue
+
+                cond_result = self._evaluate_condition([condition], task_def)
+                if isinstance(cond_result, Err):
+                    return cond_result
+                match cond_result.value:
+                    case Static(value=False):
+                        return Ok(False)
+                    case Static(value=True):
+                        pass
+                    case _:
+                        remaining.append(condition)
+
+        if not remaining:
+            return Ok(True)
+        return Ok(remaining)
 
     def _combine_when_conditions(
         self,

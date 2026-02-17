@@ -114,8 +114,8 @@ def test_when_clause_list_with_runtime_var(builder):
 
     plan = build_from_dicts(builder, tasks).value
 
-    # Original list preserved when any clause has runtime dependencies
-    assert plan.tasks[1].when.raw == ["result.rc == 0", "true"]
+    # "true" is statically True → dropped by pre-pass, only runtime clause remains
+    assert plan.tasks[1].when.raw == "result.rc == 0"
 
 
 def test_when_clause_list_mixed_static_runtime(builder):
@@ -126,8 +126,8 @@ def test_when_clause_list_mixed_static_runtime(builder):
 
     plan = build_from_dicts(builder, tasks).value
 
-    # Original list preserved when any clause has runtime dependencies
-    assert plan.tasks[1].when.raw == ['env == "production"', "cmd_result.rc == 0"]
+    # env == "production" is statically True → dropped, only runtime clause remains
+    assert plan.tasks[1].when.raw == "cmd_result.rc == 0"
 
 
 def test_when_false_skips_undefined_variable_validation():
