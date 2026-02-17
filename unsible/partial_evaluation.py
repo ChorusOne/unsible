@@ -2,11 +2,9 @@ import functools
 import traceback
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar
 
 from jinja2 import Environment, UndefinedError, meta, nodes
-from jinja2.runtime import Context
-from jinja2.utils import consume
 
 from unsible import builtin_rules
 from unsible.lib import (
@@ -17,7 +15,16 @@ from unsible.lib import (
 )
 from unsible.marked_yaml import MarkedDict, MarkedInt, MarkedStr
 from unsible.modules import MODULE_RETURN_TYPES
+from unsible.resolving_context import ResolvingContext as _RC
 from unsible.rule import Rule
+from unsible.template_runtime import (
+    AnalyzedValue,
+    RegisteredVar,
+    RuntimeTemplate,
+    Unresolved,
+    _eval_compiled_expression,
+    _render_compiled_template,
+)
 
 if TYPE_CHECKING:
     from unsible.plan_context import ResolvingContext
@@ -26,31 +33,6 @@ T = TypeVar("T")
 RawT = TypeVar("RawT", bound="MarkedDict | list")
 
 Scalar: TypeAlias = int | bool | float | None
-
-
-@dataclass(frozen=True, slots=True)
-class Unresolved:
-    var: str
-    template: str
-    missing: frozenset[str] = frozenset()
-    deps: tuple["Unresolved", ...] = ()
-    render_error: Exception | None = None
-
-    def all_undefined(self) -> frozenset[str]:
-        result = set(self.missing)
-        for dep in self.deps:
-            result.update(dep.all_undefined())
-        return frozenset(result)
-
-    def notes(self) -> list[str]:
-        out: list[str] = []
-        if self.template:
-            out.append(f"'{self.var}' expands to `{self.template}`")
-        for m in sorted(self.missing):
-            out.append(f"'{m}' is undefined")
-        for dep in self.deps:
-            out.extend(dep.notes())
-        return out
 
 
 @functools.cache
@@ -107,33 +89,11 @@ def _parse_template(template: str):
     return JINJA_ENV.parse(template)
 
 
-@functools.cache
-def _get_root_func(env: Environment, code: Any) -> Any:
-    # This is Template.from_code + _from_namespace
-    # but "statically evaluated" for our 'shared template' use-case
-    ns: dict[str, Any] = {"environment": env, "__file__": code.co_filename}
-    exec(code, ns)
-    return ns["root"]
-
-
-def _eval_compiled_expression(env: Environment, code: Any, context: Mapping[str, Any]) -> Any:
-    root = _get_root_func(env, code)
-    ctx = Context(env, cast(dict[str, Any], context), None, {}, globals=env.globals)
-    consume(root(ctx))
-    return ctx.vars["result"]
-
-
 def _render_template(env: Environment, template_str: str, context: Mapping[str, Any]) -> str:
     analysis = analyze_template(template_str)
     if not analysis.has_templates:
         return template_str
     return _render_compiled_template(env, _get_compiled_template(template_str), context)
-
-
-def _render_compiled_template(env: Environment, code: Any, context: Mapping[str, Any]) -> str:
-    root = _get_root_func(env, code)
-    ctx = Context(env, cast(dict[str, Any], context), None, {}, globals=env.globals)
-    return env.concat(root(ctx))
 
 
 def _eval_node(expr_node: nodes.Expr, env: Environment, context: Mapping[str, Any]) -> Any:
@@ -461,11 +421,6 @@ class Static(Generic[T]):
     value: T
 
 
-@dataclass(frozen=True, slots=True)
-class RuntimeTemplate:
-    raw: Any
-
-
 EvalResult = Static[Any] | RuntimeTemplate
 
 
@@ -478,12 +433,6 @@ class EvalError:
 class Evaluation:
     result: Static[Any] | RuntimeTemplate | EvalError
     warnings: tuple["RawDiagnostic", ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class RegisteredVar:
-    module: str | None
-    var_name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -522,7 +471,6 @@ def _walk_render_errors(value: Any) -> Iterator[Unresolved]:
 
 
 def _collect_nested_warnings(jinja_context: Any, accessed_vars: frozenset[str]) -> list[RawDiagnostic]:
-    from unsible.resolving_context import ResolvingContext as _RC
 
     if not isinstance(jinja_context, _RC):
         return []
@@ -751,26 +699,6 @@ def _validate_dynamic_access(
         )
     positions = (SourcePosition(root_label, 0), *dyn.suffix_positions)
     return _validate_static_field_access(positions, indexed, context)
-
-
-@dataclass(frozen=True, slots=True)
-class AnalyzedValue:
-    raw: MarkedStr | str
-    analysis: TemplateAnalysis
-    is_expression: bool
-
-    @property
-    def compiled_expression(self) -> Any:
-        return _get_compiled_expression(self.raw, self.is_expression)
-
-    @property
-    def compiled_template(self) -> Any:
-        return _get_compiled_template(self.raw, self.is_expression)
-
-    @staticmethod
-    def from_string(raw: MarkedStr | str, is_expression: bool = False) -> "AnalyzedValue":
-        analysis = analyze_template(raw, is_expression)
-        return AnalyzedValue(raw=raw, analysis=analysis, is_expression=is_expression)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1096,8 +1024,6 @@ def _validate_static_field_access(
         else:
             return None
 
-    from unsible.resolving_context import ResolvingContext as _RC
-
     if isinstance(context, _RC) and isinstance(current, (str, dict, list)):
         dotted = ".".join(p.name for p in positions)
         bad_leaves = context.find_missing_in_nested(dotted, current)
@@ -1367,8 +1293,6 @@ def _try_evaluate_condition_node(test_node, context: Mapping[str, Any], jinja_en
     # should be treated as undefined so the `is defined` test returns False
     eval_context: Mapping[str, Any] = context
     if optional_vars:
-        from unsible.resolving_context import ResolvingContext as _RC
-
         if isinstance(context, _RC):
             exclude = {v for v in optional_vars if v in context and context.is_effectively_unresolved(v)}
             if exclude:
@@ -1521,8 +1445,6 @@ class PartialEvaluator:
             assert compiled_expr is not None, f"Failed to compile expression: {clause.raw}"
 
             eval_context: Mapping[str, Any] = jinja_context
-            from unsible.resolving_context import ResolvingContext as _RC
-
             if clause.analysis.optional_vars and isinstance(jinja_context, _RC):
                 exclude = {
                     v

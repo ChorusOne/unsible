@@ -3,7 +3,7 @@ from typing import Any, Iterator
 
 from jinja2 import Environment, UndefinedError
 
-from unsible.partial_evaluation import (
+from unsible.template_runtime import (
     AnalyzedValue,
     RegisteredVar,
     RuntimeTemplate,
