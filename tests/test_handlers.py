@@ -434,6 +434,92 @@ def test_templated_notify_with_loop():
     assert len(unknown_handler_warnings) == 0
 
 
+def test_unnotified_handler_warns():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}},
+        ]
+    )
+    result = build_from_dicts(builder, [{"debug": {"msg": "hello"}}])
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 1
+    assert "restart nginx" in warnings[0].message
+
+
+def test_notified_handler_no_unnotified_warning():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "restart nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 0
+
+
+def test_unnotified_handler_via_listen_no_warning():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}, "listen": "restart web"},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "restart web"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 0
+
+
+def test_handler_notify_counts_as_notified():
+    builder = _builder_with_handlers(
+        [
+            {"name": "reload nginx", "service": {"name": "nginx", "state": "reloaded"}, "notify": "flush handlers"},
+            {"name": "flush handlers", "debug": {"msg": "flushing"}},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "reload nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 0
+
+
+def test_templated_notify_suppresses_unnotified_warning():
+    handler_defs = _make_handler_defs([{"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}}])
+    host_vars = {"localhost": {"service": "nginx"}}
+    builder = make_builder(
+        "localhost", host_vars, {}, ".", {}, False, {}, frozenset(), [], ".", play_handlers=handler_defs
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "restart {{ service }}"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 0
+
+
+def test_templated_handler_name_skipped_for_unnotified():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart {{ service_name }}", "service": {"name": "nginx", "state": "restarted"}},
+        ]
+    )
+    result = build_from_dicts(builder, [{"debug": {"msg": "hello"}}])
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 0
+
+
 def test_templated_notify_with_vars():
     builder = _builder_with_handlers(
         [

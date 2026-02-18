@@ -33,6 +33,8 @@ class _HandlerIndex:
     def __init__(self) -> None:
         self.handlers: dict[str, HandlerTaskDef] = {}
         self.listen_topics: set[str] = set()
+        self._notified: set[str] = set()
+        self._has_templated_notify: bool = False
 
     def register(self, handler: HandlerTaskDef) -> list[Diagnostic]:
         diagnostics: list[Diagnostic] = []
@@ -82,6 +84,12 @@ class _HandlerIndex:
         if handler.listen:
             self.listen_topics.add(handler.listen)
 
+        for analyzed in handler.notify:
+            if analyzed.analysis.has_templates:
+                self._has_templated_notify = True
+            else:
+                self._notified.add(analyzed.raw)
+
         return diagnostics
 
     def knows(self, name: str) -> bool:
@@ -89,6 +97,24 @@ class _HandlerIndex:
 
     def available_names(self) -> list[str]:
         return sorted(set(self.handlers.keys()) | self.listen_topics)
+
+    def check_unnotified(self) -> list[Diagnostic]:
+        if self._has_templated_notify:
+            return []
+        diagnostics: list[Diagnostic] = []
+        for name, handler in self.handlers.items():
+            if "{{" in name:
+                continue
+            notified_via = handler.listen if handler.listen else name
+            if notified_via not in self._notified and name not in self._notified:
+                diagnostics.append(
+                    Diagnostic.from_task_def(
+                        f"Handler '{name}' is never notified",
+                        builtin_rules.UNNOTIFIED_HANDLER,
+                        handler,
+                    )
+                )
+        return diagnostics
 
 
 def _resolve_template(
@@ -123,7 +149,9 @@ def _check_notify(task_def: TaskDef, handler_index: _HandlerIndex) -> list[Diagn
     diagnostics: list[Diagnostic] = []
     for analyzed in task_def.notify:
         if analyzed.analysis.has_templates:
+            handler_index._has_templated_notify = True
             continue
+        handler_index._notified.add(analyzed.raw)
         if not handler_index.knows(analyzed.raw):
             available = handler_index.available_names()
             notes: tuple[str, ...] = (f"available handlers: {available}",) if available else ()
@@ -268,7 +296,8 @@ class PlayResolver:
             handler_diags.extend(handler_index.register(h))
 
         resolved, walk_diags = self._walk(task_defs, role, handler_index)
-        return resolved, handler_diags + walk_diags
+        unnotified_diags = handler_index.check_unnotified()
+        return resolved, handler_diags + walk_diags + unnotified_diags
 
     def _walk(
         self,

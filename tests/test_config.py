@@ -425,4 +425,5 @@ def test_list_lints_returns_all():
     assert "jinja-set" in ids
     assert "handler-conflict" in ids
     assert "unknown-handler" in ids
+    assert "unnotified-handler" in ids
     assert len(result) > len(LINT_REGISTRY)

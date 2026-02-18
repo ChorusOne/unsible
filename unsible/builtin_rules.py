@@ -77,6 +77,12 @@ UNKNOWN_HANDLER = Rule(
     description="Notified handler name does not match any defined handler or listen topic",
 )
 
+UNNOTIFIED_HANDLER = Rule(
+    id="unnotified-handler",
+    severity=Severity.WARNING,
+    description="Handler is defined but never notified",
+)
+
 UNUSED_REGISTERED_VAR = Rule(
     id="unused-registered-var",
     severity=Severity.WARNING,

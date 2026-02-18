@@ -152,6 +152,7 @@ class HandlerTaskDef:
     module_key: str
     module_args: "AnalyzedModuleArgs"
     listen: str | None = None
+    notify: "list[AnalyzedValue]" = field(default_factory=list)
     loop: "AnalyzedLoop" = None
     loop_var: str = "item"
     when: "list[AnalyzedCondition] | bool" = True
@@ -479,7 +480,7 @@ def parse_handler_def(raw: RawTask) -> HandlerTaskDef:
     if listen_raw and isinstance(listen_raw, str):
         listen = listen_raw
 
-    from unsible.partial_evaluation import analyze_loop
+    from unsible.partial_evaluation import AnalyzedValue, analyze_loop
 
     loop, loop_var = _normalize_loop(handler_dict)
 
@@ -489,12 +490,24 @@ def parse_handler_def(raw: RawTask) -> HandlerTaskDef:
     else:
         module_args = raw_module_args
 
+    notify_raw = handler_dict.get("notify")
+    notify: list[AnalyzedValue] = []
+    if notify_raw:
+        if isinstance(notify_raw, str):
+            raw_strings = [notify_raw]
+        elif isinstance(notify_raw, list):
+            raw_strings = [n for n in notify_raw if isinstance(n, str)]
+        else:
+            raw_strings = []
+        notify = [AnalyzedValue.from_string(n) for n in raw_strings]
+
     return HandlerTaskDef(
         name=name,
         module=module,
         module_key=module_key,
         module_args=_analyze_module_args(module_args, module),
         listen=listen,
+        notify=notify,
         loop=analyze_loop(loop),
         loop_var=loop_var,
         when=_analyze_when(handler_dict.get("when", True)),
