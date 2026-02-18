@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -18,6 +20,18 @@ _ANSI = {
     "blue": "\033[1;34m",
     "green": "\033[1;32m",
 }
+
+_NO_COLOR = {k: "" for k in _ANSI}
+
+
+def _color_dict() -> dict[str, str]:
+    if os.environ.get("ANSIBLE_NOCOLOR"):
+        return _NO_COLOR
+    if sys.stdout.isatty():
+        return _ANSI
+    if os.environ.get("ANSIBLE_FORCE_COLOR"):
+        return _ANSI
+    return _NO_COLOR
 
 
 def _find_task_extent(lines: Sequence[str], start_line: int) -> tuple[int, int]:
@@ -224,7 +238,7 @@ def format_fancy(item: Diagnostic) -> str:
     insertions = item.insertions
     has_annotations = labels or insertions
 
-    c = _ANSI
+    c = _color_dict()
     color = c[level]
     out = []
 
