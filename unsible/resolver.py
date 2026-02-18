@@ -90,6 +90,15 @@ class _HandlerIndex:
             else:
                 self._notified.add(analyzed.raw)
 
+        if handler.notify:
+            diagnostics.append(
+                Diagnostic.from_task_def(
+                    "Handlers should not notify other handlers. Use 'listen' labels to trigger multiple handlers from a single task.",
+                    builtin_rules.HANDLER_NOTIFIES,
+                    handler,
+                )
+            )
+
         return diagnostics
 
     def knows(self, name: str) -> bool:

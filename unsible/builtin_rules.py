@@ -83,6 +83,12 @@ UNNOTIFIED_HANDLER = Rule(
     description="Handler is defined but never notified",
 )
 
+HANDLER_NOTIFIES = Rule(
+    id="handler-notifies",
+    severity=Severity.WARNING,
+    description="Handler uses notify to chain to another handler",
+)
+
 UNUSED_REGISTERED_VAR = Rule(
     id="unused-registered-var",
     severity=Severity.WARNING,

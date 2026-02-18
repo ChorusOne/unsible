@@ -535,6 +535,38 @@ def test_templated_handler_name_skipped_for_unnotified():
     assert len(warnings) == 0
 
 
+def test_handler_with_notify_warns():
+    builder = _builder_with_handlers(
+        [
+            {"name": "reload nginx", "service": {"name": "nginx", "state": "reloaded"}, "notify": "flush handlers"},
+            {"name": "flush handlers", "debug": {"msg": "flushing"}},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "reload nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "should not notify" in w.message]
+    assert len(warnings) == 1
+    assert warnings[0].location.task_name == "reload nginx"
+
+
+def test_handler_without_notify_no_warn():
+    builder = _builder_with_handlers(
+        [
+            {"name": "reload nginx", "service": {"name": "nginx", "state": "reloaded"}},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "reload nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "should not notify" in w.message]
+    assert len(warnings) == 0
+
+
 def test_templated_notify_with_vars():
     builder = _builder_with_handlers(
         [
