@@ -65,10 +65,10 @@ PARSE_ERROR = Rule(
     description="Failed to parse YAML or task definition",
 )
 
-HYGIENE = Rule(
-    id="hygiene",
+HANDLER_CONFLICT = Rule(
+    id="handler-conflict",
     severity=Severity.WARNING,
-    description="Code hygiene issue that may indicate a problem",
+    description="Handler name conflict or misuse",
 )
 
 UNKNOWN_HANDLER = Rule(

@@ -58,9 +58,9 @@ def test_disabled_lints_unknown_id_fails(tmp_path):
 
 
 def test_disabled_lints_accepts_builtin_rules(tmp_path):
-    path = _write_toml(tmp_path, 'disabled_lints = ["hygiene", "unknown-handler"]')
+    path = _write_toml(tmp_path, 'disabled_lints = ["handler-conflict", "unknown-handler"]')
     config = load_config(path)
-    assert config.disabled_lints == frozenset(["hygiene", "unknown-handler"])
+    assert config.disabled_lints == frozenset(["handler-conflict", "unknown-handler"])
 
 
 def test_overrides_ignore_files(tmp_path):
@@ -423,6 +423,6 @@ def test_list_lints_returns_all():
     assert "risky-file-permissions" in ids
     assert "key-order" in ids
     assert "jinja-set" in ids
-    assert "hygiene" in ids
+    assert "handler-conflict" in ids
     assert "unknown-handler" in ids
     assert len(result) > len(LINT_REGISTRY)

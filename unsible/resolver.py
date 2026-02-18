@@ -41,7 +41,7 @@ class _HandlerIndex:
             diagnostics.append(
                 Diagnostic.from_task_def(
                     f"Handler name '{handler.name}' contains a template variable; templated handler names are brittle",
-                    builtin_rules.HYGIENE,
+                    builtin_rules.HANDLER_CONFLICT,
                     handler,
                 )
             )
@@ -56,7 +56,7 @@ class _HandlerIndex:
                 diagnostics.append(
                     Diagnostic.from_task_def(
                         f"Handler '{handler.name}' registered twice",
-                        builtin_rules.HYGIENE,
+                        builtin_rules.HANDLER_CONFLICT,
                         handler,
                     )
                 )
@@ -72,7 +72,7 @@ class _HandlerIndex:
                 diagnostics.append(
                     Diagnostic.from_task_def(
                         f"Two handlers with the same name '{handler.name}'",
-                        builtin_rules.HYGIENE,
+                        builtin_rules.HANDLER_CONFLICT,
                         prev,
                         notes=(note,),
                     )
