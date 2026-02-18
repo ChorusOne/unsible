@@ -58,7 +58,7 @@ class ResolvedTask:
 @dataclass(frozen=True, slots=True)
 class ResolvedHandler:
     name: str
-    listen: str | None
+    listen: list[str]
     module: str
     args: Any
     role: str | None = None

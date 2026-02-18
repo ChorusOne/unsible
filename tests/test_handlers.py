@@ -41,7 +41,7 @@ def test_parse_handler_basic():
     assert len(defs) == 1
     assert defs[0].name == "restart nginx"
     assert defs[0].module == "service"
-    assert defs[0].listen is None
+    assert defs[0].listen == []
 
 
 def test_parse_handler_with_listen():
@@ -50,7 +50,7 @@ def test_parse_handler_with_listen():
             {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}, "listen": "restart web"},
         ]
     )
-    assert defs[0].listen == "restart web"
+    assert defs[0].listen == ["restart web"]
 
 
 def test_handler_name_required():
@@ -451,6 +451,21 @@ def test_notified_handler_no_unnotified_warning():
     builder = _builder_with_handlers(
         [
             {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "restart nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "never notified" in w.message]
+    assert len(warnings) == 0
+
+
+def test_handler_with_listen_notified_by_name_no_warning():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}, "listen": "restart web"},
         ]
     )
     result = build_from_dicts(

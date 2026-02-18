@@ -151,7 +151,7 @@ class HandlerTaskDef:
     module: str
     module_key: str
     module_args: "AnalyzedModuleArgs"
-    listen: str | None = None
+    listen: list[str] = field(default_factory=list)
     notify: "list[AnalyzedValue]" = field(default_factory=list)
     loop: "AnalyzedLoop" = None
     loop_var: str = "item"
@@ -475,10 +475,13 @@ def parse_handler_def(raw: RawTask) -> HandlerTaskDef:
 
     module, module_key = modules[0]
 
-    listen: str | None = None
     listen_raw = handler_dict.get("listen")
-    if listen_raw and isinstance(listen_raw, str):
-        listen = listen_raw
+    if isinstance(listen_raw, str):
+        listen: list[str] = [listen_raw]
+    elif isinstance(listen_raw, list):
+        listen = [s for s in listen_raw if isinstance(s, str)]
+    else:
+        listen = []
 
     from unsible.partial_evaluation import AnalyzedValue, analyze_loop
 

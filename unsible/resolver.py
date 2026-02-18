@@ -81,8 +81,8 @@ class _HandlerIndex:
                 )
 
         self.handlers[handler.name] = handler
-        if handler.listen:
-            self.listen_topics.add(handler.listen)
+        for topic in handler.listen:
+            self.listen_topics.add(topic)
 
         for analyzed in handler.notify:
             if analyzed.analysis.has_templates:
@@ -105,15 +105,15 @@ class _HandlerIndex:
         for name, handler in self.handlers.items():
             if "{{" in name:
                 continue
-            notified_via = handler.listen if handler.listen else name
-            if notified_via not in self._notified and name not in self._notified:
-                diagnostics.append(
-                    Diagnostic.from_task_def(
-                        f"Handler '{name}' is never notified",
-                        builtin_rules.UNNOTIFIED_HANDLER,
-                        handler,
-                    )
+            if name in self._notified or any(t in self._notified for t in handler.listen):
+                continue
+            diagnostics.append(
+                Diagnostic.from_task_def(
+                    f"Handler '{name}' is never notified",
+                    builtin_rules.UNNOTIFIED_HANDLER,
+                    handler,
                 )
+            )
         return diagnostics
 
 

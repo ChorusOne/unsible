@@ -98,10 +98,10 @@ class HandlerRegistry:
     def register(self, handler_def: HandlerTaskDef) -> None:
         self.handlers[handler_def.name] = handler_def
 
-        if handler_def.listen:
-            if handler_def.listen not in self.listen_topics:
-                self.listen_topics[handler_def.listen] = []
-            self.listen_topics[handler_def.listen].append(handler_def)
+        for topic in handler_def.listen:
+            if topic not in self.listen_topics:
+                self.listen_topics[topic] = []
+            self.listen_topics[topic].append(handler_def)
 
     def find_handlers(self, notify_name: str) -> list[HandlerTaskDef]:
         if notify_name in self.handlers:
