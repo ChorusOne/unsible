@@ -399,3 +399,56 @@ def test_runtime_var_scope_isolation_between_loops(tmp_path):
     assert plan.tasks[1].loop is not None
     assert plan.tasks[2].module == "include_tasks"
     assert plan.tasks[2].loop is None
+
+
+def test_loop_var_shadows_static_var_warns_once(tmp_path):
+    host_vars = {"host1": {"item": "already_defined"}}
+    builder = make_builder("host1", host_vars, {}, str(tmp_path), {}, inventory_dir=".")
+    result = build_from_dicts(
+        builder,
+        [{"debug": {"msg": "{{ item }}"}, "loop": ["a", "b", "c"]}],
+    )
+    assert isinstance(result, Ok)
+    shadows = [w for w in result.value.warnings if "shadows" in w.message]
+    assert len(shadows) == 1
+    assert "'item'" in shadows[0].message
+
+
+def test_loop_var_shadows_runtime_var_warns_once(tmp_path):
+    host_vars = {"host1": {}}
+    builder = make_builder("host1", host_vars, {}, str(tmp_path), {}, inventory_dir=".")
+    result = build_from_dicts(
+        builder,
+        [
+            {"command": "echo hi", "register": "item"},
+            {"debug": {"msg": "{{ item }}"}, "loop": ["a", "b"]},
+        ],
+    )
+    assert isinstance(result, Ok)
+    shadows = [w for w in result.value.warnings if "shadows" in w.message]
+    assert len(shadows) == 1
+
+
+def test_loop_custom_var_shadows_warns(tmp_path):
+    host_vars = {"host1": {"pkg": "nginx"}}
+    builder = make_builder("host1", host_vars, {}, str(tmp_path), {}, inventory_dir=".")
+    result = build_from_dicts(
+        builder,
+        [{"debug": {"msg": "{{ pkg }}"}, "loop": ["a", "b"], "loop_control": {"loop_var": "pkg"}}],
+    )
+    assert isinstance(result, Ok)
+    shadows = [w for w in result.value.warnings if "shadows" in w.message]
+    assert len(shadows) == 1
+    assert "'pkg'" in shadows[0].message
+
+
+def test_loop_var_no_shadow_no_warn(tmp_path):
+    host_vars = {"host1": {"other_var": "value"}}
+    builder = make_builder("host1", host_vars, {}, str(tmp_path), {}, inventory_dir=".")
+    result = build_from_dicts(
+        builder,
+        [{"debug": {"msg": "{{ item }}"}, "loop": ["a", "b"]}],
+    )
+    assert isinstance(result, Ok)
+    shadows = [w for w in result.value.warnings if "shadows" in w.message]
+    assert len(shadows) == 0

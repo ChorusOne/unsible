@@ -454,6 +454,13 @@ class PlanBuilder:
         loop_var = task_def.loop_var
         task_vars_dict = task_def.vars
 
+        if loop_var in self.ctx.static_var_names or loop_var in self.ctx.runtime_vars:
+            self.warn(
+                f"Loop variable '{loop_var}' shadows an existing variable",
+                builtin_rules.LOOP_VAR_SHADOWS,
+                task_def,
+            )
+
         stripped_task_def = self._strip_loop_from_task_def(task_def)
 
         match analyzed_loop:

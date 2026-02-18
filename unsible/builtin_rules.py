@@ -95,6 +95,12 @@ HANDLER_WHEN = Rule(
     description="Handler has a 'when' condition that silently skips execution",
 )
 
+LOOP_VAR_SHADOWS = Rule(
+    id="loop-var-shadows",
+    severity=Severity.WARNING,
+    description="Loop variable shadows an existing variable in scope",
+)
+
 UNUSED_REGISTERED_VAR = Rule(
     id="unused-registered-var",
     severity=Severity.WARNING,
