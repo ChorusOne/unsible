@@ -1005,7 +1005,7 @@ def _validate_static_field_access(
     for i, pos in enumerate(positions[1:]):
         field = pos.name
         if isinstance(current, Mapping):
-            if isinstance(current, dict) and field in _DICT_METHODS:
+            if isinstance(current, Mapping) and field in _DICT_METHODS:
                 return None
             if field not in current:
                 chain = positions[: i + 2]
@@ -1024,7 +1024,7 @@ def _validate_static_field_access(
         else:
             return None
 
-    if isinstance(context, _RC) and isinstance(current, (str, dict, list)):
+    if isinstance(context, _RC) and isinstance(current, (str, Mapping, list)):
         dotted = ".".join(p.name for p in positions)
         bad_leaves = context.find_missing_in_nested(dotted, current)
         if bad_leaves:
@@ -1401,7 +1401,7 @@ class PartialEvaluator:
                 )
                 return Evaluation(EvalError(error), tuple(warnings))
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
-            if hasattr(result, "__iter__") and not isinstance(result, (str, dict, list)):
+            if hasattr(result, "__iter__") and not isinstance(result, (str, Mapping, list)):
                 result = list(result)
             return Evaluation(Static(result), tuple(warnings))
 
@@ -1414,7 +1414,7 @@ class PartialEvaluator:
             )
             return Evaluation(EvalError(error), tuple(warnings))
         warnings.extend(_collect_nested_warnings(jinja_context, nested))
-        if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, dict, list)):
+        if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, Mapping, list)):
             rendered = list(rendered)
         return Evaluation(Static(rendered), tuple(warnings))
 

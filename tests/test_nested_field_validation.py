@@ -351,3 +351,31 @@ def test_bracket_access_with_default_should_succeed():
     assert isinstance(result, Ok), "Should succeed because item['description'] has a default filter"
     plan = result.value
     assert plan.tasks[0].args.msg == "No description"
+
+
+def test_dict_items_on_indirected_dict_var():
+    builder = make_builder(
+        host="localhost",
+        host_vars={},
+        group_vars={"config": {"base": "localhost", "port": 389}},
+        playbook_dir="/tmp",
+        groups={},
+        check_mode=False,
+        extra_vars={},
+        safe_lookup_plugins=frozenset(),
+        lints=[],
+        inventory_dir=".",
+    )
+
+    tasks = [
+        {
+            "vars": {"my_config": "{{ config }}"},
+            "debug": {"msg": "{{ my_config.items() | list | length }}"},
+        }
+    ]
+
+    result = build_from_dicts(builder, tasks)
+
+    assert isinstance(result, Ok), (
+        f"Should not flag .items() on an indirected dict var: {result.error if isinstance(result, Err) else ''}"
+    )

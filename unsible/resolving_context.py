@@ -1,5 +1,5 @@
-from collections.abc import Mapping
-from typing import Any, Iterator
+from collections.abc import Iterator, Mapping
+from typing import Any
 
 from jinja2 import Environment, UndefinedError
 
@@ -11,6 +11,39 @@ from unsible.template_runtime import (
     _eval_compiled_expression,
     _render_compiled_template,
 )
+
+
+class LazyResolvedDict(Mapping[str, Any]):
+    __slots__ = ("_raw", "_path", "_context")
+
+    def __init__(self, raw: dict[str, Any], path: str, context: "ResolvingContext") -> None:
+        self._raw = raw
+        self._path = path
+        self._context = context
+
+    def __getitem__(self, key: str) -> Any:
+        return self._context._resolve_nested(self._raw[key], f"{self._path}.{key}")
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._raw
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._raw)
+
+    def __len__(self) -> int:
+        return len(self._raw)
+
+    def _resolved(self) -> dict[str, Any]:
+        return {k: self._context._resolve_nested(v, f"{self._path}.{k}") for k, v in self._raw.items()}
+
+    def items(self):
+        return self._resolved().items()
+
+    def values(self):
+        return self._resolved().values()
+
+    def keys(self):
+        return self._raw.keys()
 
 
 class ResolvingContext(Mapping[str, Any]):
@@ -74,6 +107,9 @@ class ResolvingContext(Mapping[str, Any]):
     def is_effectively_unresolved(self, key: str) -> bool:
         if key not in self._raw:
             return True
+        raw = self._raw[key]
+        if isinstance(raw, (dict, list)):
+            return _has_unresolved(self._resolve_nested(raw, key))
         resolved = self[key]
         if isinstance(resolved, Unresolved):
             return True
@@ -150,7 +186,10 @@ class ResolvingContext(Mapping[str, Any]):
         if isinstance(value, RuntimeTemplate):
             return value
 
-        if isinstance(value, (dict, list)):
+        if isinstance(value, dict):
+            return LazyResolvedDict(value, key, self)
+
+        if isinstance(value, list):
             return self._resolve_nested(value, key)
 
         if not isinstance(value, str) or ("{{" not in value and "{%" not in value):

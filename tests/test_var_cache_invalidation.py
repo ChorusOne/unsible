@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 import pytest
 
 from tests.helpers import build_from_dicts, make_builder, make_context
@@ -440,7 +442,7 @@ def test_nested_dict_with_missing_var_is_effectively_unresolved():
 
     result = ctx.build_context()
     resolved = result["config"]
-    assert isinstance(resolved, dict)
+    assert isinstance(resolved, Mapping)
     assert resolved["host"] == "localhost"
     assert isinstance(resolved["port"], Unresolved)
     assert result.is_effectively_unresolved("config")
@@ -492,7 +494,7 @@ def test_nested_dict_type_error_emits_diagnostic():
 
     result = ctx.build_context()
     resolved = result["config"]
-    assert isinstance(resolved, dict)
+    assert isinstance(resolved, Mapping)
     assert isinstance(resolved["endpoint"], Unresolved)
 
     endpoint = resolved["endpoint"]
@@ -545,7 +547,7 @@ def test_resolve_nested_runtime_dep_returns_runtime_template():
     result = ctx.build_context()
     assert isinstance(result["base"], RuntimeTemplate)
     resolved = result["config"]
-    assert isinstance(resolved, dict)
+    assert isinstance(resolved, Mapping)
     assert isinstance(resolved["val"], RuntimeTemplate)
 
 

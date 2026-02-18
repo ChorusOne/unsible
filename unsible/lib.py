@@ -325,7 +325,7 @@ def register_ansible_filters(env: Environment):
     env.filters["split"] = lambda x, sep=" ": x.split(sep) if isinstance(x, str) else x
     env.filters["difference"] = lambda a, b: [x for x in a if x not in b]
     env.filters["dict2items"] = lambda d, key_name="key", value_name="value": (
-        [{key_name: k, value_name: v} for k, v in d.items()] if isinstance(d, dict) else d
+        [{key_name: k, value_name: v} for k, v in d.items()] if isinstance(d, Mapping) else d
     )
     env.filters["items2dict"] = lambda items, key_name="key", value_name="value": (
         {item[key_name]: item[value_name] for item in items} if isinstance(items, list) else items
