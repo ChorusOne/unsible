@@ -89,6 +89,12 @@ HANDLER_NOTIFIES = Rule(
     description="Handler uses notify to chain to another handler",
 )
 
+HANDLER_WHEN = Rule(
+    id="handler-when",
+    severity=Severity.WARNING,
+    description="Handler has a 'when' condition that silently skips execution",
+)
+
 UNUSED_REGISTERED_VAR = Rule(
     id="unused-registered-var",
     severity=Severity.WARNING,

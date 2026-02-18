@@ -99,6 +99,15 @@ class _HandlerIndex:
                 )
             )
 
+        if handler.when is not True:
+            diagnostics.append(
+                Diagnostic.from_task_def(
+                    "Handler with 'when' condition will be silently skipped but still marked as handled. Move the condition to the notifying task.",
+                    builtin_rules.HANDLER_WHEN,
+                    handler,
+                )
+            )
+
         return diagnostics
 
     def knows(self, name: str) -> bool:

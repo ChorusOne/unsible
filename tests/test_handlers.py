@@ -552,6 +552,37 @@ def test_handler_with_notify_warns():
     assert warnings[0].location.task_name == "reload nginx"
 
 
+def test_handler_with_when_warns():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}, "when": "http_port == 8080"},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "restart nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "silently skipped" in w.message]
+    assert len(warnings) == 1
+    assert warnings[0].location.task_name == "restart nginx"
+
+
+def test_handler_without_when_no_warn():
+    builder = _builder_with_handlers(
+        [
+            {"name": "restart nginx", "service": {"name": "nginx", "state": "restarted"}},
+        ]
+    )
+    result = build_from_dicts(
+        builder,
+        [{"apt": {"name": "nginx"}, "notify": "restart nginx"}],
+    )
+    assert isinstance(result, Ok)
+    warnings = [w for w in result.value.warnings if "silently skipped" in w.message]
+    assert len(warnings) == 0
+
+
 def test_handler_without_notify_no_warn():
     builder = _builder_with_handlers(
         [
