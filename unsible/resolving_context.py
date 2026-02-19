@@ -53,6 +53,7 @@ class ResolvingContext(Mapping[str, Any]):
         runtime_var_registry: dict[str, RegisteredVar],
         jinja_env: Environment,
         safe_lookup_names: frozenset[str],
+        dynamic_accesses: set[str] | None = None,
     ):
         self._raw = raw_vars
         self._cache_stack: list[dict[str, Any]] = [{}]
@@ -60,8 +61,11 @@ class ResolvingContext(Mapping[str, Any]):
         self._jinja_env = jinja_env
         self._safe_lookup_names = safe_lookup_names
         self._resolving: set[str] = set()
+        self._dynamic_accesses = dynamic_accesses
 
     def __getitem__(self, key: str) -> Any:
+        if self._dynamic_accesses is not None:
+            self._dynamic_accesses.add(key)
         top = self._cache_stack[-1]
         if key in top:
             return top[key]
@@ -102,7 +106,7 @@ class ResolvingContext(Mapping[str, Any]):
         raw = self._raw[key]
         if isinstance(raw, (dict, list)):
             return raw
-        return self[key]
+        return self._resolve(key, raw)
 
     def is_effectively_unresolved(self, key: str) -> bool:
         if key not in self._raw:
@@ -110,7 +114,7 @@ class ResolvingContext(Mapping[str, Any]):
         raw = self._raw[key]
         if isinstance(raw, (dict, list)):
             return _has_unresolved(self._resolve_nested(raw, key))
-        resolved = self[key]
+        resolved = self._resolve(key, raw)
         if isinstance(resolved, Unresolved):
             return True
         if isinstance(resolved, (dict, list)):
@@ -167,7 +171,7 @@ class ResolvingContext(Mapping[str, Any]):
 
         unresolved_deps: list[Unresolved] = []
         for var in required:
-            dep = self[var]
+            dep = self._resolve(var, self._raw[var]) if var in self._raw else self[var]
             if isinstance(dep, Unresolved):
                 unresolved_deps.append(dep)
             elif isinstance(dep, RuntimeTemplate):

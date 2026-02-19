@@ -222,7 +222,7 @@ class PlanBuilder:
                 tasks=resolved_tasks,
                 handlers=resolved_handlers,
                 warnings=self.warnings,
-                used_vars=frozenset(self._used_vars),
+                used_vars=frozenset(self._used_vars) | frozenset(self.ctx._dynamic_accesses),
                 registered_vars=frozenset(self._registered_vars),
             )
         )

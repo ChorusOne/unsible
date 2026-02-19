@@ -201,6 +201,7 @@ class PlanContext:
         self._runtime_var_names: frozenset[str] | None = None
 
         self._resolving_context: ResolvingContext | None = None
+        self._dynamic_accesses: set[str] = set()
 
         self.current_task_def: TaskDef | None = None
         self.on_template_loaded: Callable[[str], None] | None = None
@@ -222,6 +223,7 @@ class PlanContext:
                 jinja_env=self.jinja_env,
                 runtime_var_registry=self._runtime_var_registry,
                 safe_lookup_names=self.safe_lookup_names,
+                dynamic_accesses=self._dynamic_accesses,
             )
         return self._resolving_context
 
@@ -349,6 +351,7 @@ class PlanContext:
                 jinja_env=self.jinja_env,
                 runtime_var_registry=self._runtime_var_registry,
                 safe_lookup_names=self.safe_lookup_names,
+                dynamic_accesses=self._dynamic_accesses,
             )
         return ctx
 

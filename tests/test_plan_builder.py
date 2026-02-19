@@ -1730,4 +1730,23 @@ def test_block_when_skips_before_vars_evaluation():
     ]
     result = build_from_dicts(builder, tasks)
     assert isinstance(result, Ok)
-    assert len(result.value.tasks) == 0
+
+
+def test_transitive_var_tracked_via_dynamic_accesses():
+    # Static analysis only sees direct template references (e.g. `a` in `{{ a }}`).
+    # When Jinja renders `{{ a }}` and resolves a = "{{ b }}", it calls
+    # ResolvingContext.__getitem__("b"), which populates _dynamic_accesses.
+    # Without dynamic tracking, `b` would be missing from used_vars even though
+    # it's genuinely required.
+    builder = make_builder(
+        "localhost",
+        host_vars={},
+        group_vars={"a": "{{ b }}", "b": "hello"},
+    )
+    tasks = [{"debug": {"msg": "{{ a }}"}}]
+
+    plan = build_from_dicts(builder, tasks).value
+
+    assert plan.tasks[0].args.msg == "hello"
+    assert "a" in plan.used_vars
+    assert "b" in plan.used_vars

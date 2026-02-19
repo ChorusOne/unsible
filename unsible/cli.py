@@ -185,6 +185,9 @@ def cmd_eval(args) -> None:
 
     dead: set[str] = set()
     cache = InventoryCache()
+    all_used_globally: set[str] = set()
+    all_play_vars_globally: set[str] = set()
+    all_host_used: dict[str, set[str]] = {}
 
     for play in plays:
         prepared = prepare_play(play, inv, extra_vars)
@@ -230,6 +233,7 @@ def cmd_eval(args) -> None:
                 else:
                     per_host_used.append(result.value.used_vars)
                     per_host_registered.append(result.value.registered_vars)
+                    all_host_used.setdefault(validation.host, set()).update(result.value.used_vars)
                     for task in result.value.tasks:
                         success_count += 1
                     for w in result.value.warnings:
@@ -247,6 +251,15 @@ def cmd_eval(args) -> None:
                             w_display = _with_import_context(replace(w, host=validation.host), play.play.import_context)
                             print(formatter(w_display))
 
+        used_in_play = set().union(*per_host_used) if per_host_used else set()
+        all_used_globally |= used_in_play
+        play_vars = set(play.play.vars_over_defaults)
+        all_play_vars_globally |= play_vars
+        if args.report_unused:
+            unused_play_vars = play_vars - used_in_play
+            if unused_play_vars:
+                print(f"  [unused play vars] {sorted(unused_play_vars)}", file=sys.stderr)
+
         for w in check_play_unused_vars(
             prepared.parsed_tasks, prepared.play_handlers, per_host_used, per_host_registered
         ):
@@ -259,6 +272,21 @@ def cmd_eval(args) -> None:
             else:
                 warning_count += 1
             print(formatter(_with_import_context(w, play.play.import_context)))
+
+    if args.report_unused:
+        never_used_play_vars = all_play_vars_globally - all_used_globally
+        if never_used_play_vars:
+            print(f"[never used in any play] {sorted(never_used_play_vars)}", file=sys.stderr)
+
+        all_group_var_keys = {k for gv in inv.group_vars.values() for k in gv}
+        unused_group_vars = all_group_var_keys - all_used_globally
+        if unused_group_vars:
+            print(f"[unused group_vars] {sorted(unused_group_vars)}", file=sys.stderr)
+
+        for host, host_vars in inv.host_vars.items():
+            unused = sorted(set(host_vars.keys()) - all_host_used.get(host, set()))
+            if unused:
+                print(f"[unused host_vars/{host}] {unused}", file=sys.stderr)
 
     if not quiet:
         print(f"\n{'=' * 60}")
@@ -321,6 +349,12 @@ def main() -> None:
         help="Require all template variables to be defined, even in untaken branches",
     )
     eval_parser.add_argument("--strict", action="store_true", default=False, help="Treat warnings as errors")
+    eval_parser.add_argument(
+        "--report-unused",
+        action="store_true",
+        default=False,
+        help="Report unused group_vars, host_vars, and play vars",
+    )
 
     args = parser.parse_args()
 

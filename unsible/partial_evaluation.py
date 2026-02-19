@@ -478,7 +478,7 @@ def _collect_nested_warnings(jinja_context: Any, accessed_vars: frozenset[str]) 
     for var in accessed_vars:
         if var not in jinja_context:
             continue
-        resolved = jinja_context[var]
+        resolved = jinja_context._resolve(var, jinja_context._raw[var])
         for u in _walk_render_errors(resolved):
             result.append(
                 RawDiagnostic(
