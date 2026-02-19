@@ -466,11 +466,15 @@ class PlanContext:
         if plugin == "file_exists":
             file_path = args[0] if args else kwargs.get("file")
             if file_path:
+                if self.source_file:
+                    source_dir = os.path.dirname(self.source_file)
+                    if os.path.exists(os.path.join(source_dir, file_path)):
+                        return True
+
                 if self.role:
                     role_base = find_role_base(self.playbook_dir)
-                    if role_base:
-                        if os.path.exists(os.path.join(role_base, self.role, file_path)):
-                            return True
+                    if role_base and os.path.exists(os.path.join(role_base, self.role, file_path)):
+                        return True
 
                 return os.path.exists(os.path.join(self.playbook_dir, file_path))
             return False
