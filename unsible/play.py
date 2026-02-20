@@ -107,6 +107,7 @@ class Play:
     serial: int | None = None
     import_context: tuple[ImportEntry, ...] = ()
     vars_files: list[str | MarkedStr] = field(default_factory=list)
+    role_default_keys: dict[str, frozenset[str]] = field(default_factory=dict)
 
     @staticmethod
     def from_dict(play_dict: dict, playbook_dir: str, playbook_filename: str, hash_behaviour: HashBehaviour) -> "Play":
@@ -121,6 +122,7 @@ class Play:
             hosts = []
 
         role_defaults_merged: dict[str, Any] = {}
+        role_default_keys_by_role: dict[str, frozenset[str]] = {}
         vars_over_defaults: dict[str, Any] = {}
         resolved_roles = []
 
@@ -132,6 +134,8 @@ class Play:
 
             for role_name, when_cond, metadata in resolved_roles:
                 rd = load_role_defaults(role_name, playbook_dir, hash_behaviour)
+                if rd:
+                    role_default_keys_by_role[role_name] = frozenset(rd.keys())
                 role_defaults_merged = _merge_vars(role_defaults_merged, rd, hash_behaviour)
 
         collected_vars_files: list[str | MarkedStr] = []
@@ -218,6 +222,7 @@ class Play:
             tags=tags,
             serial=serial,
             vars_files=collected_vars_files,
+            role_default_keys=role_default_keys_by_role,
         )
 
 

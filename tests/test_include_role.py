@@ -140,6 +140,26 @@ def test_include_role_file_not_found(builder, temp_playbook_dir):
     assert any("not found" in w.message.lower() for w in result.value.warnings)
 
 
+def test_role_defaults_used_vars_tracking(temp_playbook_dir):
+    create_role(
+        temp_playbook_dir,
+        "tracked_role",
+        tasks=[{"debug": {"msg": "{{ role_used_var }}"}}],
+        defaults={"role_used_var": "hello", "role_unused_var": "world"},
+    )
+
+    # Simulate what prepare_play does: role defaults get merged into group_vars
+    # before PlanBuilder runs
+    role_defaults = {"role_used_var": "hello", "role_unused_var": "world"}
+    builder = make_builder("localhost", {}, role_defaults, temp_playbook_dir, {}, False, {}, frozenset(), [], ".")
+
+    tasks = [{"include_role": {"name": "tracked_role"}}]
+    plan = build_from_dicts(builder, tasks).value
+
+    assert "role_used_var" in plan.used_vars
+    assert "role_unused_var" not in plan.used_vars
+
+
 def test_include_role_multiple_tasks_flattened(builder, temp_playbook_dir):
     create_role(
         temp_playbook_dir,

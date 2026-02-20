@@ -66,18 +66,7 @@ class ResolvingContext(Mapping[str, Any]):
     def __getitem__(self, key: str) -> Any:
         if self._dynamic_accesses is not None:
             self._dynamic_accesses.add(key)
-        top = self._cache_stack[-1]
-        if key in top:
-            return top[key]
-        if key not in self._raw:
-            raise KeyError(key)
-        raw = self._raw[key]
-        for layer in self._cache_stack[:-1]:
-            if key in layer and layer[key] is raw:
-                return raw
-        resolved = self._resolve(key, raw)
-        top[key] = resolved
-        return resolved
+        return self.resolve_without_tracking(key)
 
     def __contains__(self, key: object) -> bool:
         return key in self._raw
@@ -100,13 +89,27 @@ class ResolvingContext(Mapping[str, Any]):
     def invalidate_current(self) -> None:
         self._cache_stack[-1].clear()
 
+    def resolve_without_tracking(self, key: str) -> Any:
+        top = self._cache_stack[-1]
+        if key in top:
+            return top[key]
+        if key not in self._raw:
+            raise KeyError(key)
+        raw = self._raw[key]
+        for layer in self._cache_stack[:-1]:
+            if key in layer and layer[key] is raw:
+                return raw
+        resolved = self._resolve(key, raw)
+        top[key] = resolved
+        return resolved
+
     def resolve_for_validation(self, key: str) -> Any:
         if key not in self._raw:
             raise KeyError(key)
         raw = self._raw[key]
         if isinstance(raw, (dict, list)):
             return raw
-        return self._resolve(key, raw)
+        return self.resolve_without_tracking(key)
 
     def is_effectively_unresolved(self, key: str) -> bool:
         if key not in self._raw:
@@ -114,7 +117,7 @@ class ResolvingContext(Mapping[str, Any]):
         raw = self._raw[key]
         if isinstance(raw, (dict, list)):
             return _has_unresolved(self._resolve_nested(raw, key))
-        resolved = self._resolve(key, raw)
+        resolved = self.resolve_without_tracking(key)
         if isinstance(resolved, Unresolved):
             return True
         if isinstance(resolved, (dict, list)):
@@ -171,7 +174,7 @@ class ResolvingContext(Mapping[str, Any]):
 
         unresolved_deps: list[Unresolved] = []
         for var in required:
-            dep = self._resolve(var, self._raw[var]) if var in self._raw else self[var]
+            dep = self.resolve_without_tracking(var) if var in self._raw else self[var]
             if isinstance(dep, Unresolved):
                 unresolved_deps.append(dep)
             elif isinstance(dep, RuntimeTemplate):

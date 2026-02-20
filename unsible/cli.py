@@ -187,6 +187,7 @@ def cmd_eval(args) -> None:
     cache = InventoryCache()
     all_used_globally: set[str] = set()
     all_play_vars_globally: set[str] = set()
+    all_role_default_keys: dict[str, frozenset[str]] = {}
     all_host_used: dict[str, set[str]] = {}
 
     for play in plays:
@@ -255,6 +256,12 @@ def cmd_eval(args) -> None:
         all_used_globally |= used_in_play
         play_vars = set(play.play.vars_over_defaults)
         all_play_vars_globally |= play_vars
+        for role_name, keys in play.play.role_default_keys.items():
+            unused = keys - used_in_play
+            if role_name in all_role_default_keys:
+                all_role_default_keys[role_name] &= unused
+            else:
+                all_role_default_keys[role_name] = unused
         if args.report_unused:
             unused_play_vars = play_vars - used_in_play
             if unused_play_vars:
@@ -277,6 +284,10 @@ def cmd_eval(args) -> None:
         never_used_play_vars = all_play_vars_globally - all_used_globally
         if never_used_play_vars:
             print(f"[never used in any play] {sorted(never_used_play_vars)}", file=sys.stderr)
+
+        for role_name, unused in all_role_default_keys.items():
+            if unused:
+                print(f"[unused role defaults/{role_name}] {sorted(unused)}", file=sys.stderr)
 
         all_group_var_keys = {k for gv in inv.group_vars.values() for k in gv}
         unused_group_vars = all_group_var_keys - all_used_globally
