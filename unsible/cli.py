@@ -228,9 +228,11 @@ def cmd_eval(args) -> None:
             else:
                 result = validation.result
                 if isinstance(result, Err):
-                    diag = replace(result.error, host=validation.host)
-                    print(formatter(_with_import_context(diag, play.play.import_context)))
-                    failure_count += 1
+                    diag = config.promote_diagnostic(replace(result.error, host=validation.host))
+                    if diag not in seen_diagnostics and config.should_show(diag):
+                        seen_diagnostics.add(diag)
+                        print(formatter(_with_import_context(diag, play.play.import_context)))
+                        failure_count += 1
                 else:
                     per_host_used.append(result.value.used_vars)
                     per_host_registered.append(result.value.registered_vars)
