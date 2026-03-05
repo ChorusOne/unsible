@@ -15,7 +15,7 @@ from unsible.lib import AnsibleHostvarsProxy
 from unsible.lints import LintFn
 from unsible.marked_yaml import MarkedStr
 from unsible.plan_builder import ExecutionPlan, PlanBuilder
-from unsible.plan_context import InventoryCache
+from unsible.plan_context import InventoryCache, load_filter_plugins
 from unsible.play import Play, load_role_group_defaults, parse_playbook
 from unsible.resolver import PlayResolver
 from unsible.task_def import (
@@ -99,6 +99,8 @@ def parse_playbook_plays(playbook_path: str, lints: list[LintFn]) -> Generator[P
     plays = parse_playbook(playbook_path)
     playbook_dir = os.path.dirname(os.path.abspath(playbook_path))
     playbook_filename = os.path.basename(playbook_path)
+
+    load_filter_plugins(playbook_dir)
 
     for play_idx, play in enumerate(plays):
         vars_files_diagnostics = _validate_play_vars_files(play, playbook_dir, os.path.abspath(playbook_path))

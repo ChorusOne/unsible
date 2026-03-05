@@ -1,7 +1,6 @@
 import functools
 import glob as globmod
 import os
-import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -112,23 +111,25 @@ class Scope:
     role: str | None = None
 
 
-def make_jinja_env(playbook_dir: str) -> Environment:
-    env = Environment(undefined=AnsibleUndefined)
-    register_ansible_filters(env)
+@functools.cache
+def load_filter_plugins(playbook_dir: str) -> None:
     for plugin_dir in resolve_plugin_paths(playbook_dir, "filter"):
         for py_file in plugin_dir.glob("*.py"):
             if py_file.name.startswith("_"):
                 continue
             module_name = f"unsible_filter_{py_file.stem}"
-            try:
-                module = load_plugin_with_compat(py_file, module_name)
-                if module and hasattr(module, "FilterModule"):
-                    filter_module = module.FilterModule()
-                    filters = filter_module.filters()
-                    env.filters.update(filters)
-                    JINJA_ENV.filters.update(filters)
-            except Exception as e:
-                print(f"Warning: Failed to load filter plugin {py_file}: {e}", file=sys.stderr)
+            module = load_plugin_with_compat(py_file, module_name)
+            if module and hasattr(module, "FilterModule"):
+                filter_module = module.FilterModule()
+                filters = filter_module.filters()
+                JINJA_ENV.filters.update(filters)
+
+
+def make_jinja_env(playbook_dir: str) -> Environment:
+    load_filter_plugins(playbook_dir)
+    env = Environment(undefined=AnsibleUndefined)
+    register_ansible_filters(env)
+    env.filters.update(JINJA_ENV.filters)
     return env
 
 
