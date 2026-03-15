@@ -2,9 +2,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from jinja2 import nodes
+from minijinja.ast import (
+    BinOp,
+    Call,
+    Const,
+    EmitExpr,
+    EmitRaw,
+    Filter,
+    GetAttr,
+    GetItem,
+    IfExpr,
+    Template,
+    Test,
+    UnaryOp,
+    Var,
+)
 
 from unsible.errors import Diagnostic, Label
+from unsible.jinja_compat import iter_child_nodes
 from unsible.marked_yaml import MarkedStr
 from unsible.rule import Rule, Severity
 from unsible.task_def import ModuleTaskDef, TemplateTaskDef
@@ -24,30 +39,39 @@ DEPTH_THRESHOLD = 6
 NODE_COUNT_THRESHOLD = 20
 
 _SCORE_WEIGHTS: dict[type, int] = {
-    nodes.CondExpr: 3,
-    nodes.Call: 2,
-    nodes.Filter: 1,
-    nodes.And: 1,
-    nodes.Or: 1,
-    nodes.Compare: 1,
-    nodes.Not: 1,
-    nodes.Test: 1,
+    IfExpr: 3,
+    Call: 2,
+    Filter: 1,
+    Test: 1,
 }
 
-_ACCESS_TYPES = (nodes.Getattr, nodes.Getitem)
-_TRANSPARENT_TYPES = (nodes.Template, nodes.Output, nodes.Operand, nodes.Keyword, nodes.Name, nodes.Const)
+_BINOP_SCORE_OPS = {"ScAnd", "ScOr", "Gt", "Lt", "Gte", "Lte", "Eq", "Ne", "In"}
+_NOT_OP = "Not"
+
+_ACCESS_TYPES = (GetAttr, GetItem)
+_TRANSPARENT_TYPES = (Var, Const, Template, EmitExpr, EmitRaw)
 
 
-def expression_score(node: nodes.Node) -> int:
+def _walk_all_nodes(node):
+    yield node
+    for child in iter_child_nodes(node):
+        yield from _walk_all_nodes(child)
+
+
+def expression_score(node) -> int:
     score = 0
-    for child in node.find_all(nodes.Node):
+    for child in _walk_all_nodes(node):
         weight = _SCORE_WEIGHTS.get(type(child))
         if weight:
             score += weight
+        elif isinstance(child, BinOp) and child.op in _BINOP_SCORE_OPS:
+            score += 1
+        elif isinstance(child, UnaryOp) and child.op == _NOT_OP:
+            score += 1
     return score
 
 
-def _depth_walk(node: nodes.Node, current: int, in_access_chain: bool) -> int:
+def _depth_walk(node, current: int, in_access_chain: bool) -> int:
     if isinstance(node, _TRANSPARENT_TYPES):
         depth = current
     elif isinstance(node, _ACCESS_TYPES) and in_access_chain:
@@ -57,18 +81,18 @@ def _depth_walk(node: nodes.Node, current: int, in_access_chain: bool) -> int:
 
     propagate_access = isinstance(node, _ACCESS_TYPES)
     max_depth = depth
-    for child in node.iter_child_nodes():
+    for child in iter_child_nodes(node):
         max_depth = max(max_depth, _depth_walk(child, depth, propagate_access))
     return max_depth
 
 
-def expression_depth(node: nodes.Node) -> int:
+def expression_depth(node) -> int:
     return _depth_walk(node, 0, False)
 
 
-def node_count(node: nodes.Node) -> int:
+def node_count(node) -> int:
     count = 0
-    for _ in node.find_all(nodes.Node):
+    for _ in _walk_all_nodes(node):
         count += 1
     return count
 

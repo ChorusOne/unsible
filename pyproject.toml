@@ -15,7 +15,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "jinja2",
+    #"jinja2", # need minijinja patched
     "jmespath",
     "orjson",
     "packaging",

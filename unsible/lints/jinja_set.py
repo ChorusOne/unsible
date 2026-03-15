@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from jinja2 import nodes
+from minijinja.ast import Set, Var
 
 from unsible.errors import Diagnostic, FileNote, Label, TaskLocation
+from unsible.jinja_compat import find_all
 from unsible.marked_yaml import MarkedStr
 from unsible.rule import Rule, Severity
 from unsible.task_def import StaticTemplateSource, TemplateTaskDef
@@ -28,11 +29,11 @@ def format_message(set_vars: frozenset[str]) -> str:
 
 def _find_set_labels(analysis: TemplateAnalysis, lines: list[str]) -> tuple[Label, ...]:
     labels: list[Label] = []
-    for node in analysis.ast.find_all(nodes.Assign):
-        lineno = node.lineno - 1
+    for node in find_all(analysis.ast, Set):
+        lineno = node.span.start_line - 1
         if 0 <= lineno < len(lines):
             line = lines[lineno]
-            var_name = node.target.name if isinstance(node.target, nodes.Name) else None
+            var_name = node.target.id if isinstance(node.target, Var) else None
             col = 0
             end_col = len(line)
             if var_name:

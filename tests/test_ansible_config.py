@@ -86,10 +86,7 @@ class FilterModule:
             inventory_dir=".",
         )
 
-        assert "cfg_filter" in ctx.jinja_env.filters
-
-        template = ctx.jinja_env.from_string("{{ 'test' | cfg_filter }}")
-        result = template.render()
+        result = ctx.jinja_env.render_str("{{ 'test' | cfg_filter }}")
         assert result == "cfg:test"
 
 
@@ -132,5 +129,5 @@ class FilterModule:
             inventory_dir=".",
         )
 
-        assert "priority" in ctx.jinja_env.filters
-        assert "fallback" in ctx.jinja_env.filters
+        assert ctx.jinja_env.render_str("{{ 'x' | priority }}") == "from_cfg"
+        assert ctx.jinja_env.render_str("{{ 'x' | fallback }}") == "from_plugins"

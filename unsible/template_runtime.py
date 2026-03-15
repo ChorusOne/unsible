@@ -1,12 +1,13 @@
-import functools
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
-from jinja2 import Environment
-from jinja2.runtime import Context
-from jinja2.utils import consume
+from minijinja import Environment
 
+from unsible.jinja_compat import (
+    eval_expression,
+    render_template_str,
+)
 from unsible.marked_yaml import MarkedStr
 
 
@@ -53,16 +54,16 @@ class AnalyzedValue:
     is_expression: bool
 
     @property
-    def compiled_expression(self) -> Any:
-        from unsible.partial_evaluation import _get_compiled_expression
+    def expression_source(self) -> str | None:
+        from unsible.partial_evaluation import _get_expression_source
 
-        return _get_compiled_expression(self.raw, self.is_expression)
+        return _get_expression_source(self.raw, self.is_expression)
 
     @property
-    def compiled_template(self) -> Any:
-        from unsible.partial_evaluation import _get_compiled_template
+    def template_source(self) -> str:
+        from unsible.partial_evaluation import _get_template_source
 
-        return _get_compiled_template(self.raw, self.is_expression)
+        return _get_template_source(self.raw, self.is_expression)
 
     @staticmethod
     def from_string(raw: MarkedStr | str, is_expression: bool = False) -> "AnalyzedValue":
@@ -72,21 +73,9 @@ class AnalyzedValue:
         return AnalyzedValue(raw=raw, analysis=analysis, is_expression=is_expression)
 
 
-@functools.cache
-def _get_root_func(env: Environment, code: Any) -> Any:
-    ns: dict[str, Any] = {"environment": env, "__file__": code.co_filename}
-    exec(code, ns)
-    return ns["root"]
+def _eval_compiled_expression(env: Environment, expression_source: str, context: Mapping[str, Any]) -> Any:
+    return eval_expression(env, expression_source, context)
 
 
-def _eval_compiled_expression(env: Environment, code: Any, context: Mapping[str, Any]) -> Any:
-    root = _get_root_func(env, code)
-    ctx = Context(env, cast(dict[str, Any], context), None, {}, globals=env.globals)
-    consume(root(ctx))
-    return ctx.vars["result"]
-
-
-def _render_compiled_template(env: Environment, code: Any, context: Mapping[str, Any]) -> str:
-    root = _get_root_func(env, code)
-    ctx = Context(env, cast(dict[str, Any], context), None, {}, globals=env.globals)
-    return env.concat(root(ctx))
+def _render_compiled_template(env: Environment, template_source: str, context: Mapping[str, Any]) -> str:
+    return render_template_str(env, template_source, context)

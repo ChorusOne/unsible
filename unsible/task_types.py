@@ -6,7 +6,7 @@ from unsible.modules import (
     DebugArgs,
     get_module_info,
 )
-from unsible.partial_evaluation import JINJA_ENV, RuntimeTemplate
+from unsible.partial_evaluation import RuntimeTemplate
 from unsible.task_def import extract_module
 
 
@@ -69,37 +69,47 @@ TaskArgs = Any
 
 
 def _split_args_respecting_jinja(args_str: str) -> list[str]:
-    tokens = list(JINJA_ENV.lex(args_str))
+    parts: list[str] = []
+    current: list[str] = []
+    jinja_depth = 0
+    in_quote: str | None = None
+    i = 0
+    s = args_str
 
-    parts = []
-    current = []
-    in_jinja = False
-    in_quote = None
+    while i < len(s):
+        ch = s[i]
+        two = s[i : i + 2]
 
-    for lineno, token_type, value in tokens:
-        if token_type in ("variable_begin", "block_begin"):
-            in_jinja = True
-            current.append(value)
-        elif token_type in ("variable_end", "block_end"):
-            current.append(value)
-            in_jinja = False
-        elif in_jinja:
-            current.append(value)
-        elif token_type == "data":
-            for ch in value:
-                if in_quote:
-                    current.append(ch)
-                    if ch == in_quote:
-                        in_quote = None
-                elif ch in ('"', "'"):
-                    current.append(ch)
-                    in_quote = ch
-                elif ch.isspace():
-                    if current:
-                        parts.append("".join(current))
-                        current = []
-                else:
-                    current.append(ch)
+        if jinja_depth > 0:
+            current.append(ch)
+            if two in ("}}", "%}"):
+                jinja_depth -= 1
+                if i + 1 < len(s):
+                    current.append(s[i + 1])
+                i += 2
+                continue
+        elif in_quote:
+            current.append(ch)
+            if ch == in_quote:
+                in_quote = None
+        elif two in ("{{", "{%"):
+            jinja_depth += 1
+            current.append(ch)
+            if i + 1 < len(s):
+                current.append(s[i + 1])
+            i += 2
+            continue
+        elif ch in ('"', "'"):
+            current.append(ch)
+            in_quote = ch
+        elif ch.isspace():
+            if current:
+                parts.append("".join(current))
+                current = []
+        else:
+            current.append(ch)
+
+        i += 1
 
     if current:
         parts.append("".join(current))

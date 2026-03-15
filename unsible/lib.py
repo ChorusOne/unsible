@@ -1,5 +1,4 @@
 import base64
-import functools
 import io
 import ipaddress
 import itertools
@@ -12,22 +11,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, NotRequired, TypedDict
 
-import jinja2.filters as jinja_filters
 import jmespath
 import yaml
-from jinja2 import Environment, Undefined, UndefinedError
+from minijinja import Environment
 from packaging.version import Version as PEP440Version
 
-
-class AnsibleUndefined(Undefined):
-    def __getattr__(self, name):
-        return self
-
-    def __getitem__(self, key):
-        return self
-
-    def __str__(self):
-        raise UndefinedError(f"Attempted to render undefined variable: {self._undefined_name!r}")
+from unsible.jinja_compat import AnsibleUndefined
 
 
 class AnsibleHostvarsProxy(Mapping[str, Any]):
@@ -298,43 +287,28 @@ def _version_test(value: str, version: str, operator: str = "==", version_type: 
         raise ValueError(f"Unknown version_type: {version_type!r}")
 
 
-def make_eager(filter_func):
-    @functools.wraps(filter_func)
-    def wrapper(*args, **kwargs):
-        result = filter_func(*args, **kwargs)
-        if hasattr(result, "__iter__") and not isinstance(result, (str, dict, list)):
-            return list(result)
-        return result
-
-    return wrapper
-
-
 def register_ansible_filters(env: Environment):
-    env.filters["intersect"] = lambda a, b: [x for x in a if x in b]
-
-    def unique(x):
-        return list(dict.fromkeys(x))
-
-    env.filters["unique"] = unique
-    env.filters["flatten"] = flatten_filter
-    env.filters["sort"] = sorted
-    env.filters["b64decode"] = lambda x: base64.b64decode(x).decode("utf-8")
-    env.filters["b64encode"] = lambda x: base64.b64encode(x.encode()).decode("ascii")
-    env.filters["trim"] = lambda x: x.strip()
-    env.filters["bool"] = bool
-    env.filters["split"] = lambda x, sep=" ": x.split(sep) if isinstance(x, str) else x
-    env.filters["difference"] = lambda a, b: [x for x in a if x not in b]
-    env.filters["dict2items"] = lambda d, key_name="key", value_name="value": (
-        [{key_name: k, value_name: v} for k, v in d.items()] if isinstance(d, Mapping) else d
+    env.add_filter("intersect", lambda a, b: [x for x in a if x in b])
+    env.add_filter("flatten", flatten_filter)
+    env.add_filter("b64decode", lambda x: base64.b64decode(x).decode("utf-8"))
+    env.add_filter("b64encode", lambda x: base64.b64encode(x.encode()).decode("ascii"))
+    env.add_filter("difference", lambda a, b: [x for x in a if x not in b])
+    env.add_filter(
+        "dict2items",
+        lambda d, key_name="key", value_name="value": (
+            [{key_name: k, value_name: v} for k, v in d.items()] if isinstance(d, Mapping) else d
+        ),
     )
-    env.filters["items2dict"] = lambda items, key_name="key", value_name="value": (
-        {item[key_name]: item[value_name] for item in items} if isinstance(items, list) else items
+    env.add_filter(
+        "items2dict",
+        lambda items, key_name="key", value_name="value": (
+            {item[key_name]: item[value_name] for item in items} if isinstance(items, list) else items
+        ),
     )
-    env.filters["zip"] = lambda list1, *lists: list(zip(list1, *lists))
-    env.filters["product"] = lambda list1, *lists: list(itertools.product(list1, *lists))
-    env.filters["json_query"] = lambda data, query: jmespath.search(query, data)
-    env.filters["extract"] = extract_filter
-    env.filters["type_debug"] = lambda x: type(x).__name__
+    env.add_filter("product", lambda list1, *lists: list(itertools.product(list1, *lists)))
+    env.add_filter("json_query", lambda data, query: jmespath.search(query, data))
+    env.add_filter("extract", extract_filter)
+    env.add_filter("type_debug", lambda x: type(x).__name__)
 
     def pathjoin_filter(path, *paths):
         if not paths and isinstance(path, (list, tuple)):
@@ -346,32 +320,29 @@ def register_ansible_filters(env: Environment):
         yaml.dump(x, stream)
         return stream.getvalue()
 
-    env.filters["basename"] = lambda p: Path(p).name
-    env.filters["dirname"] = lambda p: str(Path(p).parent)
-    env.filters["pathjoin"] = pathjoin_filter
-    env.filters["from_json"] = json.loads
-    env.filters["to_json"] = json.dumps
-    env.filters["to_nice_yaml"] = to_yaml_filter
-    env.filters["to_yaml"] = to_yaml_filter
-    env.filters["from_yaml"] = yaml.safe_load
-    env.filters["ipaddr"] = ipaddr_filter
-    env.filters["ipv4"] = ipv4_filter
-    env.filters["ipv6"] = ipv6_filter
-    env.filters["comment"] = comment_filter
-    env.filters["combine"] = combine_filter
-    env.filters["ansible.utils.ipaddr"] = ipaddr_filter
-    env.filters["ansible.utils.ipv4"] = ipv4_filter
-    env.filters["ansible.utils.ipv6"] = ipv6_filter
-    env.filters["quote"] = shlex.quote
-    env.filters["regex_replace"] = lambda value, pattern, replacement, ignorecase=False: re.sub(
-        pattern, replacement, str(value), flags=re.IGNORECASE if ignorecase else 0
+    env.add_filter("basename", lambda p: Path(p).name)
+    env.add_filter("dirname", lambda p: str(Path(p).parent))
+    env.add_filter("pathjoin", pathjoin_filter)
+    env.add_filter("from_json", json.loads)
+    env.add_filter("to_json", json.dumps)
+    env.add_filter("to_nice_yaml", to_yaml_filter)
+    env.add_filter("to_yaml", to_yaml_filter)
+    env.add_filter("from_yaml", yaml.safe_load)
+    env.add_filter("ipaddr", ipaddr_filter)
+    env.add_filter("ipv4", ipv4_filter)
+    env.add_filter("ipv6", ipv6_filter)
+    env.add_filter("comment", comment_filter)
+    env.add_filter("combine", combine_filter)
+    env.add_filter("ansible.utils.ipaddr", ipaddr_filter)
+    env.add_filter("ansible.utils.ipv4", ipv4_filter)
+    env.add_filter("ansible.utils.ipv6", ipv6_filter)
+    env.add_filter("quote", shlex.quote)
+    env.add_filter(
+        "regex_replace",
+        lambda value, pattern, replacement, ignorecase=False: re.sub(
+            pattern, replacement, str(value), flags=re.IGNORECASE if ignorecase else 0
+        ),
     )
-
-    env.filters["selectattr"] = make_eager(jinja_filters.do_selectattr)
-    env.filters["select"] = make_eager(jinja_filters.do_select)
-    env.filters["rejectattr"] = make_eager(jinja_filters.do_rejectattr)
-    env.filters["reject"] = make_eager(jinja_filters.do_reject)
-    env.filters["map"] = make_eager(jinja_filters.do_map)
 
     def regex_search_filter(value, pattern, *groups, ignorecase=False, multiline=False):
         flags = 0
@@ -389,7 +360,7 @@ def register_ansible_filters(env: Environment):
 
         return match.group(0)
 
-    env.filters["regex_search"] = regex_search_filter
+    env.add_filter("regex_search", regex_search_filter)
 
     def shuffle_filter(value, seed=None):
         result = list(value)
@@ -399,32 +370,40 @@ def register_ansible_filters(env: Environment):
             random.shuffle(result)
         return result
 
-    env.filters["shuffle"] = shuffle_filter
+    env.add_filter("shuffle", shuffle_filter)
 
     def mandatory_filter(value, msg=None):
-        if value is None or (isinstance(value, Undefined)):
+        if value is None or isinstance(value, AnsibleUndefined):
             error_msg = msg or "Mandatory variable is undefined"
             raise ValueError(error_msg)
         return value
 
-    env.filters["mandatory"] = mandatory_filter
+    env.add_filter("mandatory", mandatory_filter)
 
     def ternary_filter(value, true_val, false_val, none_val=None):
-        if value is None or isinstance(value, Undefined):
+        if value is None or isinstance(value, AnsibleUndefined):
             return none_val if none_val is not None else false_val
         return true_val if value else false_val
 
-    env.filters["ternary"] = ternary_filter
+    env.add_filter("ternary", ternary_filter)
 
-    env.tests["match"] = lambda value, pattern: bool(re.match(pattern, str(value)))
-    env.tests["search"] = lambda value, pattern: bool(re.search(pattern, str(value)))
-    env.tests["regex"] = lambda value, pattern: bool(re.search(pattern, str(value)))
-    env.tests["undefined"] = lambda value: isinstance(value, AnsibleUndefined)
-    env.tests["contains"] = lambda value, item: item in value
-    env.tests["version"] = _version_test
-    env.tests["succeeded"] = lambda value: isinstance(value, dict) and not value.get("failed", False)
-    env.tests["success"] = env.tests["succeeded"]
-    env.tests["failed"] = lambda value: isinstance(value, dict) and value.get("failed", False)
+    env.add_test("match", lambda value, pattern: bool(re.match(pattern, str(value))))
+    env.add_test("search", lambda value, pattern: bool(re.search(pattern, str(value))))
+    env.add_test("regex", lambda value, pattern: bool(re.search(pattern, str(value))))
+    env.add_test("contains", lambda value, item: item in value)
+    env.add_test("version", _version_test)
+    _succeeded = lambda value: isinstance(value, dict) and not value.get("failed", False)
+    env.add_test("succeeded", _succeeded)
+    env.add_test("success", _succeeded)
+    env.add_test("failed", lambda value: isinstance(value, dict) and value.get("failed", False))
+
+    # minijinja's chainable undefined is None in Python; also check AnsibleUndefined
+    env.add_test("defined", lambda value: value is not None and not isinstance(value, AnsibleUndefined))
+    env.add_test("undefined", lambda value: value is None or isinstance(value, AnsibleUndefined))
+
+    env.add_function("intersect", lambda a, b: [x for x in a if x in b])
+    env.add_function("difference", lambda a, b: [x for x in a if x not in b])
+    env.add_function("union", lambda a, b: list(dict.fromkeys(list(a) + list(b))))
 
 
 @dataclass(frozen=True, slots=True)

@@ -372,11 +372,11 @@ def test_no_vars_access_via_resolver(tmp_path):
 
 # --- complex-expression lint ---
 
-from unsible.partial_evaluation import JINJA_ENV
+from minijinja.ast import parse_template
 
 
 def _parse_expr(expr: str):
-    return JINJA_ENV.parse("{{ " + expr + " }}")
+    return parse_template("{{ " + expr + " }}")
 
 
 def test_complex_expression_score_simple():

@@ -20,9 +20,9 @@ def test_filter_plugin_loading():
         inventory_dir=".",
     )
 
-    assert "custom_upper" in ctx.jinja_env.filters
-    assert "custom_prefix" in ctx.jinja_env.filters
-    assert "custom_join" in ctx.jinja_env.filters
+    assert ctx.jinja_env.render_str("{{ 'hello' | custom_upper }}") == "HELLO"
+    assert ctx.jinja_env.render_str("{{ 'world' | custom_prefix('test') }}") == "test:world"
+    assert ctx.jinja_env.render_str("{{ [1, 2, 3] | custom_join('-') }}") == "1-2-3"
 
 
 def test_filter_plugin_usage():
@@ -41,17 +41,9 @@ def test_filter_plugin_usage():
         inventory_dir=".",
     )
 
-    template = ctx.jinja_env.from_string("{{ 'hello' | custom_upper }}")
-    result = template.render()
-    assert result == "HELLO"
-
-    template = ctx.jinja_env.from_string("{{ 'world' | custom_prefix('custom') }}")
-    result = template.render()
-    assert result == "custom:world"
-
-    template = ctx.jinja_env.from_string("{{ [1, 2, 3] | custom_join('-') }}")
-    result = template.render()
-    assert result == "1-2-3"
+    assert ctx.jinja_env.render_str("{{ 'hello' | custom_upper }}") == "HELLO"
+    assert ctx.jinja_env.render_str("{{ 'world' | custom_prefix('custom') }}") == "custom:world"
+    assert ctx.jinja_env.render_str("{{ [1, 2, 3] | custom_join('-') }}") == "1-2-3"
 
 
 def test_builtin_filters_still_work():
@@ -70,13 +62,8 @@ def test_builtin_filters_still_work():
         inventory_dir=".",
     )
 
-    template = ctx.jinja_env.from_string("{{ 'test' | upper }}")
-    result = template.render()
-    assert result == "TEST"
-
-    template = ctx.jinja_env.from_string("{{ [1, 2, 3] | unique }}")
-    result = template.render()
-    assert result == "[1, 2, 3]"
+    assert ctx.jinja_env.render_str("{{ 'test' | upper }}") == "TEST"
+    assert ctx.jinja_env.render_str("{{ [1, 2, 3] | unique }}") == "[1, 2, 3]"
 
 
 def test_ansible_style_filter_plugin():
@@ -95,22 +82,9 @@ def test_ansible_style_filter_plugin():
         inventory_dir=".",
     )
 
-    assert "safe_divide" in ctx.jinja_env.filters
-    assert "ensure_list" in ctx.jinja_env.filters
-
-    # Test safe_divide
-    template = ctx.jinja_env.from_string("{{ 10 | safe_divide(2) }}")
-    result = template.render()
-    assert result == "5.0"
-
-    # Test ensure_list
-    template = ctx.jinja_env.from_string("{{ 'test' | ensure_list }}")
-    result = template.render()
-    assert result == "['test']"
-
-    template = ctx.jinja_env.from_string("{{ ['a', 'b'] | ensure_list }}")
-    result = template.render()
-    assert result == "['a', 'b']"
+    assert ctx.jinja_env.render_str("{{ 10 | safe_divide(2) }}") == "5.0"
+    assert ctx.jinja_env.render_str("{{ 'test' | ensure_list }}") == "['test']"
+    assert ctx.jinja_env.render_str("{{ ['a', 'b'] | ensure_list }}") == "['a', 'b']"
 
 
 def test_filter_plugin_discovery_from_parent():
@@ -144,8 +118,4 @@ class FilterModule:
             inventory_dir=".",
         )
 
-        assert "discovered" in ctx.jinja_env.filters
-
-        template = ctx.jinja_env.from_string("{{ 'test' | discovered }}")
-        result = template.render()
-        assert result == "found:test"
+        assert ctx.jinja_env.render_str("{{ 'test' | discovered }}") == "found:test"

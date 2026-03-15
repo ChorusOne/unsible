@@ -7,11 +7,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
-from jinja2 import Environment, UndefinedError
+from minijinja import Environment
 
 from unsible import builtin_rules
 from unsible.ansible_compat.compat_imports import load_plugin_with_compat
 from unsible.ansible_config import resolve_plugin_paths
+from unsible.jinja_compat import TemplateError, UndefinedError, make_env
 from unsible.lib import (
     AnsibleHostvarsProxy,
     AnsibleUndefined,
@@ -80,7 +81,6 @@ class AnsibleVarsProxy:
         self._get_ctx = get_ctx
 
     def __getitem__(self, key: str) -> Any:
-        # var["asd"] should return undefined, not crash
         try:
             return self._get_ctx()[key]
         except KeyError:
@@ -112,7 +112,8 @@ class Scope:
 
 
 @functools.cache
-def load_filter_plugins(playbook_dir: str) -> None:
+def _collect_filter_plugins(playbook_dir: str) -> dict[str, Any]:
+    filters: dict[str, Any] = {}
     for plugin_dir in resolve_plugin_paths(playbook_dir, "filter"):
         for py_file in plugin_dir.glob("*.py"):
             if py_file.name.startswith("_"):
@@ -121,15 +122,23 @@ def load_filter_plugins(playbook_dir: str) -> None:
             module = load_plugin_with_compat(py_file, module_name)
             if module and hasattr(module, "FilterModule"):
                 filter_module = module.FilterModule()
-                filters = filter_module.filters()
-                JINJA_ENV.filters.update(filters)
+                filters.update(filter_module.filters())
+    return filters
+
+
+@functools.cache
+def load_filter_plugins(playbook_dir: str) -> None:
+    filters = _collect_filter_plugins(playbook_dir)
+    for name, func in filters.items():
+        JINJA_ENV.add_filter(name, func)
 
 
 def make_jinja_env(playbook_dir: str) -> Environment:
     load_filter_plugins(playbook_dir)
-    env = Environment(undefined=AnsibleUndefined)
+    env = make_env()
     register_ansible_filters(env)
-    env.filters.update(JINJA_ENV.filters)
+    for name, func in _collect_filter_plugins(playbook_dir).items():
+        env.add_filter(name, func)
     return env
 
 
@@ -359,7 +368,7 @@ class PlanContext:
     def _render_template_str(self, template: str, context: Mapping[str, Any]) -> str:
         try:
             return _render_template(self.jinja_env, template, context)
-        except UndefinedError:
+        except (UndefinedError, TemplateError):
             print(f"UndefinedError rendering template: {template!r}")
             raise
 

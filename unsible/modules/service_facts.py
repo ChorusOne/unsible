@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from jinja2 import Environment
+from minijinja import Environment
 
 from unsible.lib import TaskResult
 

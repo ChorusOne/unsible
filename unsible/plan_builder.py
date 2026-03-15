@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from unsible.lib import AnsibleHostvarsProxy
 
-from jinja2 import Environment
+from minijinja import Environment
 from yaml import YAMLError
 
 from unsible import builtin_rules

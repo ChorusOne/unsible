@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 
 import pytest
-from jinja2 import Environment
 
+from unsible.jinja_compat import make_env
 from unsible.lib import register_ansible_filters
 from unsible.partial_evaluation import (
     AnalyzedCondition,
@@ -39,7 +39,7 @@ def extract_from_value(value) -> set[str]:
 
 @pytest.fixture
 def extractor():
-    env = Environment()
+    env = make_env()
     register_ansible_filters(env)
     return PartialEvaluator(env, evaluate_branches=True)
 
@@ -292,7 +292,7 @@ def test_validate_template_guard_with_unresolvable_flag():
     from unsible.partial_evaluation import _validate_template_vars, analyze_template
     from unsible.resolving_context import ResolvingContext
 
-    env = Environment()
+    env = make_env()
     register_ansible_filters(env)
 
     template = """

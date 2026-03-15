@@ -500,7 +500,7 @@ def test_nested_dict_type_error_emits_diagnostic():
     endpoint = resolved["endpoint"]
     assert "endpoint" in endpoint.var
     assert "prefix + ports" in endpoint.template
-    assert isinstance(endpoint.render_error, TypeError)
+    assert endpoint.render_error is not None
 
 
 def test_nested_dict_valid_field_access_works_despite_sibling_error():

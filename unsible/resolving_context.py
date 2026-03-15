@@ -1,8 +1,9 @@
 from collections.abc import Iterator, Mapping
 from typing import Any
 
-from jinja2 import Environment, UndefinedError
+from minijinja import Environment
 
+from unsible.jinja_compat import TemplateError, UndefinedError
 from unsible.template_runtime import (
     AnalyzedValue,
     RegisteredVar,
@@ -183,10 +184,10 @@ class ResolvingContext(Mapping[str, Any]):
             return Unresolved(var=key, template=value, deps=tuple(unresolved_deps))
 
         try:
-            if analyzed.compiled_expression is not None:
-                return _eval_compiled_expression(self._jinja_env, analyzed.compiled_expression, self)
-            return _render_compiled_template(self._jinja_env, analyzed.compiled_template, self)
-        except (UndefinedError, TypeError, ValueError, AttributeError) as e:
+            if analyzed.expression_source is not None:
+                return _eval_compiled_expression(self._jinja_env, analyzed.expression_source, self)
+            return _render_compiled_template(self._jinja_env, analyzed.template_source, self)
+        except (UndefinedError, TemplateError, TypeError, ValueError, AttributeError) as e:
             return Unresolved(var=key, template=value, missing=frozenset(), render_error=e)
 
     def _resolve(self, key: str, value: Any) -> Any:

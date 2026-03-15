@@ -4,9 +4,35 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Generic, TypeAlias, TypeVar
 
-from jinja2 import Environment, UndefinedError, meta, nodes
+from minijinja import Environment
+from minijinja.ast import (
+    BinOp,
+    Call,
+    Const,
+    EmitExpr,
+    Filter,
+    GetAttr,
+    GetItem,
+    IfCond,
+    IfExpr,
+    PosArg,
+    Set,
+    Test,
+    UnaryOp,
+    Var,
+    parse_template,
+)
 
 from unsible import builtin_rules
+from unsible.jinja_compat import (
+    TemplateError,
+    UndefinedError,
+    find_all,
+    get_expression_source,
+    is_const_str_getitem,
+    iter_child_nodes,
+    make_env,
+)
 from unsible.lib import (
     COMMON_RETURN_FIELDS,
     AnsibleUndefined,
@@ -36,8 +62,8 @@ Scalar: TypeAlias = int | bool | float | None
 
 
 @functools.cache
-def _undecl(ast):
-    return meta.find_undeclared_variables(ast)
+def _undecl(source: str) -> frozenset[str]:
+    return frozenset(JINJA_ENV.undeclared_variables_in_str(source))
 
 
 class _ExcludeKeysMapping(Mapping[str, Any]):
@@ -62,9 +88,9 @@ class _ExcludeKeysMapping(Mapping[str, Any]):
         return len(self._base) - len(self._exclude & set(self._base))
 
 
-JINJA_ENV = Environment(undefined=AnsibleUndefined)
+JINJA_ENV = make_env()
 register_ansible_filters(JINJA_ENV)
-JINJA_ENV.globals["omit"] = UnsibleOmit()
+JINJA_ENV.add_global("omit", UnsibleOmit())
 
 
 def _dummy_lookup(*args, **kwargs):
@@ -75,9 +101,9 @@ def _dummy_query(*args, **kwargs):
     return []
 
 
-JINJA_ENV.globals["lookup"] = _dummy_lookup
-JINJA_ENV.globals["query"] = _dummy_query
-JINJA_ENV.globals["q"] = _dummy_query
+JINJA_ENV.add_function("lookup", _dummy_lookup)
+JINJA_ENV.add_function("query", _dummy_query)
+JINJA_ENV.add_function("q", _dummy_query)
 
 _JINJA_BUILTINS = frozenset(JINJA_ENV.globals.keys())
 _ANSIBLE_GLOBALS = frozenset({"lookup", "omit", "query", "q"})
@@ -86,62 +112,45 @@ _ENV_GLOBALS = _JINJA_BUILTINS | _ANSIBLE_GLOBALS
 
 @functools.cache
 def _parse_template(template: str):
-    return JINJA_ENV.parse(template)
+    return parse_template(template)
 
 
 def _render_template(env: Environment, template_str: str, context: Mapping[str, Any]) -> str:
     analysis = analyze_template(template_str)
     if not analysis.has_templates:
         return template_str
-    return _render_compiled_template(env, _get_compiled_template(template_str), context)
+    return _render_compiled_template(env, _get_template_source(template_str), context)
 
 
-def _eval_node(expr_node: nodes.Expr, env: Environment, context: Mapping[str, Any]) -> Any:
-    code = _compile_expr_node(expr_node)
-    return _eval_compiled_expression(env, code, context)
-
-
-def _extract_expr_node_from_template_ast(ast: nodes.Template) -> nodes.Expr | None:
-    if not ast.body or len(ast.body) != 1:
-        return None
-    first = ast.body[0]
-    if isinstance(first, nodes.Output) and len(first.nodes) == 1:
-        expr_node = first.nodes[0]
-        if isinstance(expr_node, nodes.TemplateData):
-            return None
-        return expr_node
-    return None
-
-
-@functools.cache
-def _compile_expr_node(expr_node: nodes.Expr) -> Any:
-    body = [nodes.Assign(nodes.Name("result", "store"), expr_node, lineno=1)]
-    expr_ast = nodes.Template(body, lineno=1)
-    return JINJA_ENV.compile(expr_ast)
+def _eval_node(expr_node, env: Environment, context: Mapping[str, Any]) -> Any:
+    return env.eval_node(expr_node, context)
 
 
 @functools.cache
 def analyze_template(template: str, is_expression: bool = False) -> "TemplateAnalysis":
+    source = template
     if is_expression and not template.strip().startswith("{{"):
-        template = "{{ " + template + " }}"
+        source = "{{ " + template + " }}"
 
-    has_templates = "{{" in template or "{%" in template
+    has_templates = "{{" in source or "{%" in source
     if not has_templates:
         return TemplateAnalysis(
             ast=None,
+            source=source,
             all_vars=frozenset(),
             set_vars=frozenset(),
             var_accesses=(),
             has_templates=False,
         )
 
-    ast = _parse_template(template)
-    undeclared = _undecl(ast)
+    ast = _parse_template(source)
+    undeclared = _undecl(source)
     info = _analyze_ast(ast)
     all_vars = undeclared - info.set_vars - _ENV_GLOBALS
 
     return TemplateAnalysis(
         ast=ast,
+        source=source,
         all_vars=frozenset(all_vars),
         set_vars=info.set_vars,
         var_accesses=info.var_accesses,
@@ -154,66 +163,64 @@ def analyze_template(template: str, is_expression: bool = False) -> "TemplateAna
 
 
 @functools.cache
-def _get_compiled_template(template: str, is_expression: bool = False) -> Any:
-    analysis = analyze_template(template, is_expression)
-    if not analysis.has_templates:
-        return None
-    return JINJA_ENV.compile(analysis.ast)
+def _get_template_source(template: str, is_expression: bool = False) -> str:
+    source = template
+    if is_expression and not template.strip().startswith("{{"):
+        source = "{{ " + template + " }}"
+    return source
 
 
 @functools.cache
-def _get_compiled_expression(template: str, is_expression: bool = False) -> Any:
+def _get_expression_source(template: str, is_expression: bool = False) -> str | None:
     analysis = analyze_template(template, is_expression)
     if not analysis.has_templates:
         return None
-    expr_node = _extract_expr_node_from_template_ast(analysis.ast)
-    if expr_node is None:
-        return None
-    return _compile_expr_node(expr_node)
+    return get_expression_source(analysis.source, analysis.ast)
 
 
 def _find_lookup_names(ast) -> frozenset[str]:
     names = set()
-    for call in ast.find_all(nodes.Call):
-        if isinstance(call.node, nodes.Name) and call.node.name in ("lookup", "query", "q"):
-            if call.args and isinstance(call.args[0], nodes.Const) and isinstance(call.args[0].value, str):
-                names.add(call.args[0].value)
+    for call in find_all(ast, Call):
+        if isinstance(call.expr, Var) and call.expr.id in ("lookup", "query", "q"):
+            if (
+                call.args
+                and isinstance(call.args[0], PosArg)
+                and isinstance(call.args[0].expr, Const)
+                and isinstance(call.args[0].expr.value, str)
+            ):
+                names.add(call.args[0].expr.value)
     return frozenset(names)
 
 
-def _is_const_str_getitem(node) -> bool:
-    return isinstance(node, nodes.Getitem) and isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str)
-
-
 def _iter_access_nodes(ast):
-    if isinstance(ast, nodes.Getattr) or _is_const_str_getitem(ast):
+    if isinstance(ast, GetAttr) or is_const_str_getitem(ast):
         yield ast
-    for node in ast.find_all(nodes.Getattr):
+    for node in find_all(ast, GetAttr):
         yield node
-    for node in ast.find_all(nodes.Getitem):
-        if isinstance(node.arg, nodes.Const) and isinstance(node.arg.value, str):
+    for node in find_all(ast, GetItem):
+        if isinstance(node.subscript_expr, Const) and isinstance(node.subscript_expr.value, str):
             yield node
 
 
 def _extract_accesses_from_ast(ast, set_vars: frozenset[str]) -> tuple["VarAccess", ...]:
     accesses: list[VarAccess] = []
     for node in _iter_access_nodes(ast):
-        if isinstance(node, nodes.Getattr):
-            parts: list[tuple[str, int]] = [(node.attr, node.lineno)]
+        if isinstance(node, GetAttr):
+            parts: list[tuple[str, int]] = [(node.name, node.span.start_line)]
         else:
-            parts = [(node.arg.value, node.lineno)]
-        current = node.node
+            parts = [(node.subscript_expr.value, node.span.start_line)]
+        current = node.expr
         while True:
-            if isinstance(current, nodes.Getattr):
-                parts.append((current.attr, current.lineno))
-                current = current.node
-            elif _is_const_str_getitem(current):
-                parts.append((current.arg.value, current.lineno))
-                current = current.node
+            if isinstance(current, GetAttr):
+                parts.append((current.name, current.span.start_line))
+                current = current.expr
+            elif is_const_str_getitem(current):
+                parts.append((current.subscript_expr.value, current.span.start_line))
+                current = current.expr
             else:
                 break
-        if isinstance(current, nodes.Name):
-            parts.append((current.name, current.lineno))
+        if isinstance(current, Var):
+            parts.append((current.id, current.span.start_line))
             parts.reverse()
             if parts[0][0] not in set_vars:
                 positions = tuple(SourcePosition(name, lineno) for name, lineno in parts)
@@ -279,72 +286,77 @@ def _analyze_ast(ast) -> _AstInfo:
     stack = [ast]
     while stack:
         node = stack.pop()
-        if isinstance(node, nodes.Assign):
-            if isinstance(node.target, nodes.Name):
-                set_vars.add(node.target.name)
-        elif isinstance(node, nodes.Call):
-            if isinstance(node.node, nodes.Name) and node.node.name in _LOOKUP_FNAMES:
-                if node.args and isinstance(node.args[0], nodes.Const) and isinstance(node.args[0].value, str):
-                    lookup_names.add(node.args[0].value)
-        elif isinstance(node, nodes.Filter):
+        if isinstance(node, Set):
+            if isinstance(node.target, Var):
+                set_vars.add(node.target.id)
+        elif isinstance(node, Call):
+            if isinstance(node.expr, Var) and node.expr.id in _LOOKUP_FNAMES:
+                if (
+                    node.args
+                    and isinstance(node.args[0], PosArg)
+                    and isinstance(node.args[0].expr, Const)
+                    and isinstance(node.args[0].expr.value, str)
+                ):
+                    lookup_names.add(node.args[0].expr.value)
+        elif isinstance(node, Filter):
             if node.name == "default":
-                optional_vars.update(_extract_var_names_from_node(node.node))
-        elif isinstance(node, nodes.Test):
+                optional_vars.update(_extract_var_names_from_node(node.expr))
+        elif isinstance(node, Test):
             if node.name == "defined" or node.name == "undefined":
-                optional_vars.update(_extract_var_names_from_node(node.node))
-        elif isinstance(node, (nodes.CondExpr, nodes.If)):
+                optional_vars.update(_extract_var_names_from_node(node.expr))
+        elif isinstance(node, (IfExpr, IfCond)):
             has_conditionals = True
 
-        if isinstance(node, nodes.Getattr) or _is_const_str_getitem(node):
+        if isinstance(node, GetAttr) or is_const_str_getitem(node):
             access_nodes.append(node)
 
-        for child in node.iter_child_nodes():
+        for child in iter_child_nodes(node):
             stack.append(child)
 
     frozen_set_vars = frozenset(set_vars)
     accesses: list[VarAccess] = []
     dynamic_accesses: list[DynamicGetitemAccess] = []
     for node in access_nodes:
-        if isinstance(node, nodes.Getattr):
-            parts: list[tuple[str, int]] = [(node.attr, node.lineno)]
+        if isinstance(node, GetAttr):
+            parts: list[tuple[str, int]] = [(node.name, node.span.start_line)]
         else:
-            parts = [(node.arg.value, node.lineno)]
-        current = node.node
+            parts = [(node.subscript_expr.value, node.span.start_line)]
+        current = node.expr
         while True:
-            if isinstance(current, nodes.Getattr):
-                parts.append((current.attr, current.lineno))
-                current = current.node
-            elif _is_const_str_getitem(current):
-                parts.append((current.arg.value, current.lineno))
-                current = current.node
+            if isinstance(current, GetAttr):
+                parts.append((current.name, current.span.start_line))
+                current = current.expr
+            elif is_const_str_getitem(current):
+                parts.append((current.subscript_expr.value, current.span.start_line))
+                current = current.expr
             else:
                 break
-        if isinstance(current, nodes.Name):
-            parts.append((current.name, current.lineno))
+        if isinstance(current, Var):
+            parts.append((current.id, current.span.start_line))
             parts.reverse()
             if parts[0][0] not in frozen_set_vars:
                 positions = tuple(SourcePosition(name, lineno) for name, lineno in parts)
                 accesses.append(VarAccess(positions))
-        elif isinstance(current, nodes.Getitem) and not _is_const_str_getitem(current):
+        elif isinstance(current, GetItem) and not is_const_str_getitem(current):
             suffix_positions = tuple(SourcePosition(name, lineno) for name, lineno in reversed(parts))
-            key_node = current.arg
+            key_node = current.subscript_expr
             key_vars = frozenset(_extract_vars_from_node(key_node))
             prefix_parts: list[tuple[str, int]] = []
-            current = current.node
+            current = current.expr
             while True:
-                if isinstance(current, nodes.Getattr):
-                    prefix_parts.append((current.attr, current.lineno))
-                    current = current.node
-                elif _is_const_str_getitem(current):
-                    prefix_parts.append((current.arg.value, current.lineno))
-                    current = current.node
+                if isinstance(current, GetAttr):
+                    prefix_parts.append((current.name, current.span.start_line))
+                    current = current.expr
+                elif is_const_str_getitem(current):
+                    prefix_parts.append((current.subscript_expr.value, current.span.start_line))
+                    current = current.expr
                 else:
                     break
-            if isinstance(current, nodes.Name) and current.name not in frozen_set_vars:
+            if isinstance(current, Var) and current.id not in frozen_set_vars:
                 prefix_positions = tuple(SourcePosition(name, lineno) for name, lineno in reversed(prefix_parts))
                 dynamic_accesses.append(
                     DynamicGetitemAccess(
-                        root_name=current.name,
+                        root_name=current.id,
                         prefix_positions=prefix_positions,
                         key_node=key_node,
                         suffix_positions=suffix_positions,
@@ -366,14 +378,14 @@ def _analyze_ast(ast) -> _AstInfo:
 def _extract_var_names_from_node(node) -> frozenset[str]:
     var_names = set()
 
-    if isinstance(node, nodes.Name):
-        var_names.add(node.name)
-    elif isinstance(node, nodes.Getattr) or _is_const_str_getitem(node):
-        current: nodes.Expr = node
-        while isinstance(current, (nodes.Getattr, nodes.Getitem)):
-            current = current.node
-        if isinstance(current, nodes.Name):
-            var_names.add(current.name)
+    if isinstance(node, Var):
+        var_names.add(node.id)
+    elif isinstance(node, GetAttr) or is_const_str_getitem(node):
+        current = node
+        while isinstance(current, (GetAttr, GetItem)):
+            current = current.expr
+        if isinstance(current, Var):
+            var_names.add(current.id)
 
     return frozenset(var_names)
 
@@ -381,6 +393,7 @@ def _extract_var_names_from_node(node) -> frozenset[str]:
 @dataclass(frozen=True, slots=True)
 class TemplateAnalysis:
     ast: Any
+    source: str
     all_vars: frozenset[str]
     set_vars: frozenset[str]
     var_accesses: tuple[VarAccess, ...]
@@ -663,7 +676,7 @@ def _validate_dynamic_access(
 ) -> RawDiagnostic | None:
     try:
         key = _eval_node(dyn.key_node, JINJA_ENV, context)
-    except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+    except (UndefinedError, TemplateError, TypeError, ValueError, AttributeError, KeyError) as e:
         return RawDiagnostic(
             f"Template evaluation failed while validating dynamic key on '{dyn.root_name}': {type(e).__name__}: {e}",
             builtin_rules.TEMPLATE_SYNTAX_ERROR,
@@ -686,6 +699,10 @@ def _validate_dynamic_access(
 
     try:
         if key not in current:
+            # Non-dict/list containers (e.g. AnsibleVarsProxy) may have
+            # runtime keys (gathered facts) we can't see statically
+            if not isinstance(current, (dict, list)):
+                return None
             return InvalidFieldDiagnostic(
                 f"Invalid field access: {root_label}. Key '{key}' does not exist",
                 builtin_rules.INVALID_FIELD,
@@ -705,20 +722,20 @@ def _validate_dynamic_access(
 class AnalyzedCondition:
     raw: MarkedStr
     analysis: TemplateAnalysis
-    ast_root: nodes.Node | None
+    ast_root: Any
 
     @property
-    def compiled_expression(self) -> Any:
-        return _get_compiled_expression(self.raw, True)
+    def expression_source(self) -> str | None:
+        return _get_expression_source(self.raw, True)
 
     @staticmethod
     def from_string(raw: MarkedStr) -> "AnalyzedCondition":
         analysis = analyze_template(raw, is_expression=True)
         ast_root = None
-        if analysis.has_templates:
-            ast_root = analysis.ast.body[0]
-            if isinstance(ast_root, nodes.Output) and len(ast_root.nodes) == 1:
-                ast_root = ast_root.nodes[0]
+        if analysis.has_templates and analysis.ast.children:
+            first = analysis.ast.children[0]
+            if isinstance(first, EmitExpr):
+                ast_root = first.expr
         return AnalyzedCondition(raw=raw, analysis=analysis, ast_root=ast_root)
 
 
@@ -844,23 +861,26 @@ AnalyzedVarValue: TypeAlias = AnalyzedStructure[MarkedDict | list]
 TemplateInput: TypeAlias = AnalyzedValue | AnalyzedVarValue | Scalar
 
 
-_SHORT_CIRCUIT_TYPES = (nodes.And, nodes.Or, nodes.If, nodes.CondExpr)
+def _is_short_circuit_node(node) -> bool:
+    if isinstance(node, BinOp) and node.op in ("ScAnd", "ScOr"):
+        return True
+    return isinstance(node, (IfCond, IfExpr))
 
 
 @functools.cache
 def _has_short_circuit_nodes(ast) -> bool:
-    if isinstance(ast, _SHORT_CIRCUIT_TYPES):
+    if _is_short_circuit_node(ast):
         return True
-    return any(_has_short_circuit_nodes(child) for child in ast.iter_child_nodes())
+    return any(_has_short_circuit_nodes(child) for child in iter_child_nodes(ast))
 
 
 @functools.cache
 def _has_access_nodes(ast) -> bool:
     if ast is None:
         return False
-    if isinstance(ast, nodes.Getattr) or _is_const_str_getitem(ast):
+    if isinstance(ast, GetAttr) or is_const_str_getitem(ast):
         return True
-    return any(_has_access_nodes(child) for child in ast.iter_child_nodes())
+    return any(_has_access_nodes(child) for child in iter_child_nodes(ast))
 
 
 def _access_keys(ast) -> set[tuple[str, tuple[str, ...]]]:
@@ -874,7 +894,8 @@ def _dynamic_access_keys(
 
 
 def _find_unreachable_accesses(
-    ast, context: Mapping[str, Any]
+    ast,
+    context: Mapping[str, Any],
 ) -> tuple[
     frozenset[tuple[str, tuple[str, ...]]],
     frozenset[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
@@ -893,7 +914,7 @@ def _collect_unreachable(
     out: set[tuple[str, tuple[str, ...]]],
     out_dynamic: set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
 ) -> None:
-    if isinstance(node, nodes.And):
+    if isinstance(node, BinOp) and node.op == "ScAnd":
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out, out_dynamic)
         if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is False:
@@ -903,7 +924,7 @@ def _collect_unreachable(
         if _has_short_circuit_nodes(node.right):
             _collect_unreachable(node.right, context, out, out_dynamic)
 
-    elif isinstance(node, nodes.Or):
+    elif isinstance(node, BinOp) and node.op == "ScOr":
         if _has_short_circuit_nodes(node.left):
             _collect_unreachable(node.left, context, out, out_dynamic)
         if _has_access_nodes(node.right) and _try_evaluate_condition_node(node.left, context, JINJA_ENV) is True:
@@ -913,33 +934,33 @@ def _collect_unreachable(
         if _has_short_circuit_nodes(node.right):
             _collect_unreachable(node.right, context, out, out_dynamic)
 
-    elif isinstance(node, nodes.CondExpr):
-        result = _try_evaluate_condition_static(node.test, context)
-        if _has_short_circuit_nodes(node.test):
-            _collect_unreachable(node.test, context, out, out_dynamic)
+    elif isinstance(node, IfExpr):
+        result = _try_evaluate_condition_static(node.test_expr, context)
+        if _has_short_circuit_nodes(node.test_expr):
+            _collect_unreachable(node.test_expr, context, out, out_dynamic)
         if result is False:
-            if _has_access_nodes(node.expr1):
-                out.update(_access_keys(node.expr1))
-                out_dynamic.update(_dynamic_access_keys(node.expr1))
-            if node.expr2 is not None and _has_short_circuit_nodes(node.expr2):
-                _collect_unreachable(node.expr2, context, out, out_dynamic)
+            if _has_access_nodes(node.true_expr):
+                out.update(_access_keys(node.true_expr))
+                out_dynamic.update(_dynamic_access_keys(node.true_expr))
+            if node.false_expr is not None and _has_short_circuit_nodes(node.false_expr):
+                _collect_unreachable(node.false_expr, context, out, out_dynamic)
         elif result is True:
-            if _has_access_nodes(node.expr2):
-                out.update(_access_keys(node.expr2))
-                out_dynamic.update(_dynamic_access_keys(node.expr2))
-            if _has_short_circuit_nodes(node.expr1):
-                _collect_unreachable(node.expr1, context, out, out_dynamic)
+            if _has_access_nodes(node.false_expr):
+                out.update(_access_keys(node.false_expr))
+                out_dynamic.update(_dynamic_access_keys(node.false_expr))
+            if _has_short_circuit_nodes(node.true_expr):
+                _collect_unreachable(node.true_expr, context, out, out_dynamic)
         else:
-            if _has_short_circuit_nodes(node.expr1):
-                _collect_unreachable(node.expr1, context, out, out_dynamic)
-            if node.expr2 is not None and _has_short_circuit_nodes(node.expr2):
-                _collect_unreachable(node.expr2, context, out, out_dynamic)
+            if _has_short_circuit_nodes(node.true_expr):
+                _collect_unreachable(node.true_expr, context, out, out_dynamic)
+            if node.false_expr is not None and _has_short_circuit_nodes(node.false_expr):
+                _collect_unreachable(node.false_expr, context, out, out_dynamic)
 
-    elif isinstance(node, nodes.If):
+    elif isinstance(node, IfCond):
         _collect_unreachable_if(node, context, out, out_dynamic)
 
     else:
-        for child in node.iter_child_nodes():
+        for child in iter_child_nodes(node):
             if _has_short_circuit_nodes(child):
                 _collect_unreachable(child, context, out, out_dynamic)
 
@@ -960,28 +981,42 @@ def _mark_or_recurse(
             _collect_unreachable(body_node, context, out, out_dynamic)
 
 
+def _flatten_if_chain(node):
+    branches = [(node.expr, list(node.true_body))]
+    current = node
+    while True:
+        false_body = list(current.false_body)
+        if len(false_body) == 1 and isinstance(false_body[0], IfCond):
+            current = false_body[0]
+            branches.append((current.expr, list(current.true_body)))
+        else:
+            return branches, false_body
+
+
 def _collect_unreachable_if(
-    node: nodes.If,
+    node,
     context: Mapping[str, Any],
     out: set[tuple[str, tuple[str, ...]]],
     out_dynamic: set[tuple[str, tuple[SourcePosition, ...], tuple[SourcePosition, ...]]],
 ) -> None:
-    condition_result = _try_evaluate_condition_static(node.test, context)
-    if _has_short_circuit_nodes(node.test):
-        _collect_unreachable(node.test, context, out, out_dynamic)
+    branches, else_body = _flatten_if_chain(node)
 
-    _mark_or_recurse(node.body, context, condition_result is False, out, out_dynamic)
+    condition_result = _try_evaluate_condition_static(branches[0][0], context)
+    if _has_short_circuit_nodes(branches[0][0]):
+        _collect_unreachable(branches[0][0], context, out, out_dynamic)
+
+    _mark_or_recurse(branches[0][1], context, condition_result is False, out, out_dynamic)
 
     elif_results: list[bool | None] = []
-    for elif_ in node.elif_:
-        elif_result = _try_evaluate_condition_static(elif_.test, context)
+    for expr, body in branches[1:]:
+        elif_result = _try_evaluate_condition_static(expr, context)
         elif_results.append(elif_result)
-        if _has_short_circuit_nodes(elif_.test):
-            _collect_unreachable(elif_.test, context, out, out_dynamic)
-        _mark_or_recurse(elif_.body, context, elif_result is False, out, out_dynamic)
+        if _has_short_circuit_nodes(expr):
+            _collect_unreachable(expr, context, out, out_dynamic)
+        _mark_or_recurse(body, context, elif_result is False, out, out_dynamic)
 
     else_unreachable = condition_result is True and all(r is False for r in elif_results)
-    _mark_or_recurse(node.else_, context, else_unreachable, out, out_dynamic)
+    _mark_or_recurse(else_body, context, else_unreachable, out, out_dynamic)
 
 
 _DICT_METHODS = frozenset(["items", "keys", "values", "get", "pop", "update", "copy", "clear"])
@@ -1089,14 +1124,11 @@ def _template_evaluation_error(
 
 
 def _extract_failing_filter(jinja_env: Environment, e: Exception) -> str | None:
-    registered_filters = set(jinja_env.filters.keys())
     tb_frames = traceback.extract_tb(e.__traceback__)
 
     for frame in tb_frames:
         func_name = frame.name
-        if func_name in registered_filters:
-            return func_name
-        if func_name.endswith("_filter") and func_name[:-7] in registered_filters:
+        if func_name.endswith("_filter"):
             return func_name[:-7]
 
     return None
@@ -1104,89 +1136,83 @@ def _extract_failing_filter(jinja_env: Environment, e: Exception) -> str | None:
 
 def _find_optional_vars_if(ast, context: Mapping[str, Any]) -> set[str]:
     ret = set()
-    for condexpr_node in ast.find_all(nodes.CondExpr):
+    for condexpr_node in find_all(ast, IfExpr):
         vars_in_condexpr = _extract_vars_from_condexpr(condexpr_node, context)
         ret.update(vars_in_condexpr)
-    for if_node in ast.find_all(nodes.If):
+    for if_node in find_all(ast, IfCond):
         vars_in_body = _extract_vars_from_if_body(if_node, context)
         ret.update(vars_in_body)
     return ret
 
 
-def _extract_vars_from_if_body(if_node: nodes.If, context: Mapping[str, Any]) -> set[str]:
-    optional_vars = set()
+def _extract_vars_from_if_body(if_node, context: Mapping[str, Any]) -> set[str]:
+    optional_vars: set[str] = set()
+    branches, else_body = _flatten_if_chain(if_node)
 
-    condition_result = _try_evaluate_condition_static(if_node.test, context)
+    condition_result = _try_evaluate_condition_static(branches[0][0], context)
 
     if condition_result is False:
-        for body_node in if_node.body:
-            for name_node in body_node.find_all(nodes.Name):
-                if name_node.ctx == "load":
-                    optional_vars.add(name_node.name)
+        for body_node in branches[0][1]:
+            for var_node in find_all(body_node, Var):
+                optional_vars.add(var_node.id)
     elif condition_result is True:
         all_elif_false = True
-        for elif_ in if_node.elif_:
-            elif_result = _try_evaluate_condition_static(elif_.test, context)
+        for expr, body in branches[1:]:
+            elif_result = _try_evaluate_condition_static(expr, context)
             if elif_result is not False:
                 all_elif_false = False
                 break
 
-        if all_elif_false and if_node.else_:
-            for body_node in if_node.else_:
-                for name_node in body_node.find_all(nodes.Name):
-                    if name_node.ctx == "load":
-                        optional_vars.add(name_node.name)
+        if all_elif_false and else_body:
+            for body_node in else_body:
+                for var_node in find_all(body_node, Var):
+                    optional_vars.add(var_node.id)
 
-    for elif_ in if_node.elif_:
-        elif_result = _try_evaluate_condition_static(elif_.test, context)
+    for expr, body in branches[1:]:
+        elif_result = _try_evaluate_condition_static(expr, context)
         if elif_result is False:
-            for body_node in elif_.body:
-                for name_node in body_node.find_all(nodes.Name):
-                    if name_node.ctx == "load":
-                        optional_vars.add(name_node.name)
+            for body_node in body:
+                for var_node in find_all(body_node, Var):
+                    optional_vars.add(var_node.id)
 
     return optional_vars
 
 
-def _extract_vars_from_condexpr(condexpr_node: nodes.CondExpr, context: Mapping[str, Any]) -> set[str]:
-    condition_result = _try_evaluate_condition_static(condexpr_node.test, context)
+def _extract_vars_from_condexpr(condexpr_node, context: Mapping[str, Any]) -> set[str]:
+    condition_result = _try_evaluate_condition_static(condexpr_node.test_expr, context)
 
     if condition_result is None:
         return set()
 
     def extract_vars_from_expr(expr):
-        vars = set()
-        test_var_names = set()
+        vars_found: set[str] = set()
+        test_var_names: set[str] = set()
 
-        cond_exprs = list(expr.find_all(nodes.CondExpr))
-        name_exprs = list(expr.find_all(nodes.Name))
+        cond_exprs = list(find_all(expr, IfExpr))
+        var_nodes = list(find_all(expr, Var))
 
-        if isinstance(expr, nodes.CondExpr):
+        if isinstance(expr, IfExpr):
             cond_exprs.append(expr)
 
         for condexpr in cond_exprs:
-            if condexpr.test:
-                for name_node in condexpr.test.find_all(nodes.Name):
-                    if name_node.ctx == "load":
-                        test_var_names.add(name_node.name)
+            if condexpr.test_expr:
+                for var_node in find_all(condexpr.test_expr, Var):
+                    test_var_names.add(var_node.id)
 
-        if isinstance(expr, nodes.Name):
-            name_exprs.append(expr)
+        if isinstance(expr, Var):
+            var_nodes.append(expr)
 
-        for name_node in name_exprs:
-            if name_node.ctx == "load":
-                vars.add(name_node.name)
+        for var_node in var_nodes:
+            vars_found.add(var_node.id)
 
-        return vars - test_var_names
+        return vars_found - test_var_names
 
-    taken_branch: nodes.Expr | None
-    not_taken_branch: nodes.Expr | None
     if condition_result:
-        taken_branch = condexpr_node.expr1
-        not_taken_branch = condexpr_node.expr2
+        taken_branch = condexpr_node.true_expr
+        not_taken_branch = condexpr_node.false_expr
     else:
-        taken_branch = condexpr_node.expr2
-        not_taken_branch = condexpr_node.expr1
+        taken_branch = condexpr_node.false_expr
+        not_taken_branch = condexpr_node.true_expr
 
     if not_taken_branch is None:
         return set()
@@ -1208,7 +1234,7 @@ def _partial_eval_node(
     jinja_env: Environment,
     safe_lookup_names: frozenset[str] = frozenset(),
 ) -> bool | None:
-    if isinstance(node, nodes.And):
+    if isinstance(node, BinOp) and node.op == "ScAnd":
         left = _partial_eval_node(node.left, context, runtime_var_names, jinja_env, safe_lookup_names)
         if left is False:
             return False
@@ -1221,7 +1247,7 @@ def _partial_eval_node(
             return True
         return None
 
-    elif isinstance(node, nodes.Or):
+    elif isinstance(node, BinOp) and node.op == "ScOr":
         left = _partial_eval_node(node.left, context, runtime_var_names, jinja_env, safe_lookup_names)
         if left is True:
             return True
@@ -1234,8 +1260,8 @@ def _partial_eval_node(
             return False
         return None
 
-    elif isinstance(node, nodes.Not):
-        operand = _partial_eval_node(node.node, context, runtime_var_names, jinja_env, safe_lookup_names)
+    elif isinstance(node, UnaryOp) and node.op == "Not":
+        operand = _partial_eval_node(node.expr, context, runtime_var_names, jinja_env, safe_lookup_names)
         if operand is True:
             return False
         elif operand is False:
@@ -1254,13 +1280,13 @@ def _partial_eval_node(
 
 
 def _extract_vars_from_node(node) -> set[str]:
-    var_names = set()
+    var_names: set[str] = set()
 
-    if isinstance(node, nodes.Name):
-        if node.name not in _ENV_GLOBALS:
-            var_names.add(node.name)
+    if isinstance(node, Var):
+        if node.id not in _ENV_GLOBALS:
+            var_names.add(node.id)
 
-    for child in node.iter_child_nodes():
+    for child in iter_child_nodes(node):
         var_names.update(_extract_vars_from_node(child))
 
     return var_names
@@ -1268,20 +1294,20 @@ def _extract_vars_from_node(node) -> set[str]:
 
 def _try_evaluate_condition_node(test_node, context: Mapping[str, Any], jinja_env: Environment) -> bool | None:
     node_vars = _extract_vars_from_node(test_node)
-    optional_vars = set()
+    optional_vars: set[str] = set()
 
-    if isinstance(test_node, nodes.Test) and test_node.name in ("defined", "undefined"):
-        test_vars = _extract_vars_from_node(test_node.node)
+    if isinstance(test_node, Test) and test_node.name in ("defined", "undefined"):
+        test_vars = _extract_vars_from_node(test_node.expr)
         optional_vars.update(test_vars)
 
-    for child in test_node.find_all(nodes.Filter):
+    for child in find_all(test_node, Filter):
         if child.name == "default":
-            child_vars = _extract_vars_from_node(child.node)
+            child_vars = _extract_vars_from_node(child.expr)
             optional_vars.update(child_vars)
 
-    for child in test_node.find_all(nodes.Test):
+    for child in find_all(test_node, Test):
         if child.name in ("defined", "undefined"):
-            child_vars = _extract_vars_from_node(child.node)
+            child_vars = _extract_vars_from_node(child.expr)
             optional_vars.update(child_vars)
 
     required_vars = node_vars - optional_vars
@@ -1298,7 +1324,10 @@ def _try_evaluate_condition_node(test_node, context: Mapping[str, Any], jinja_en
             if exclude:
                 eval_context = {k: v for k, v in context.items() if k not in exclude}
 
-    result = _eval_node(test_node, jinja_env, eval_context)
+    try:
+        result = _eval_node(test_node, jinja_env, eval_context)
+    except (TypeError, TemplateError, UndefinedError, ValueError, AttributeError, KeyError):
+        return None
     if isinstance(result, Unresolved):
         return None
     return bool(result)
@@ -1391,30 +1420,31 @@ class PartialEvaluator:
 
         nested = analyzed.analysis.all_vars
 
-        if analyzed.compiled_expression is not None:
+        expr_source = analyzed.expression_source
+        if expr_source is not None:
             try:
-                result = _eval_compiled_expression(self.jinja_env, analyzed.compiled_expression, jinja_context)
-            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+                result = _eval_compiled_expression(self.jinja_env, expr_source, jinja_context)
+            except (UndefinedError, TemplateError, TypeError, ValueError, AttributeError, KeyError) as e:
                 warnings.extend(_collect_nested_warnings(jinja_context, nested))
                 error = _template_evaluation_error(
                     analyzed.raw, analyzed.analysis.all_vars, jinja_context, self.jinja_env, e
                 )
                 return Evaluation(EvalError(error), tuple(warnings))
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
-            if hasattr(result, "__iter__") and not isinstance(result, (str, Mapping, list)):
+            if hasattr(result, "__iter__") and not isinstance(result, (str, Mapping, list, AnsibleUndefined)):
                 result = list(result)
             return Evaluation(Static(result), tuple(warnings))
 
         try:
-            rendered = _render_compiled_template(self.jinja_env, analyzed.compiled_template, jinja_context)
-        except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+            rendered = _render_compiled_template(self.jinja_env, analyzed.template_source, jinja_context)
+        except (UndefinedError, TemplateError, TypeError, ValueError, AttributeError, KeyError) as e:
             warnings.extend(_collect_nested_warnings(jinja_context, nested))
             error = _template_evaluation_error(
                 analyzed.raw, analyzed.analysis.all_vars, jinja_context, self.jinja_env, e
             )
             return Evaluation(EvalError(error), tuple(warnings))
         warnings.extend(_collect_nested_warnings(jinja_context, nested))
-        if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, Mapping, list)):
+        if hasattr(rendered, "__iter__") and not isinstance(rendered, (str, Mapping, list, AnsibleUndefined)):
             rendered = list(rendered)
         return Evaluation(Static(rendered), tuple(warnings))
 
@@ -1441,8 +1471,8 @@ class PartialEvaluator:
             return Evaluation(EvalError(vr.error), tuple(warnings))
 
         if not vr.is_runtime:
-            compiled_expr = clause.compiled_expression
-            assert compiled_expr is not None, f"Failed to compile expression: {clause.raw}"
+            expr_source = clause.expression_source
+            assert expr_source is not None, f"Failed to get expression source: {clause.raw}"
 
             eval_context: Mapping[str, Any] = jinja_context
             if clause.analysis.optional_vars and isinstance(jinja_context, _RC):
@@ -1456,8 +1486,8 @@ class PartialEvaluator:
                     eval_context = _ExcludeKeysMapping(jinja_context, exclude)
 
             try:
-                result = _eval_compiled_expression(self.jinja_env, compiled_expr, eval_context)
-            except (UndefinedError, TypeError, ValueError, AttributeError, KeyError) as e:
+                result = _eval_compiled_expression(self.jinja_env, expr_source, eval_context)
+            except (UndefinedError, TemplateError, TypeError, ValueError, AttributeError, KeyError) as e:
                 error = _template_evaluation_error(
                     clause.raw, clause.analysis.all_vars, jinja_context, self.jinja_env, e
                 )
@@ -1495,6 +1525,8 @@ class PartialEvaluator:
             warnings.extend(leaf_eval.warnings)
             match leaf_eval.result:
                 case EvalError():
+                    if isinstance(analyzed, AnalyzedCondition):
+                        return Evaluation(RuntimeTemplate(raw=structure.raw), tuple(warnings))
                     return Evaluation(leaf_eval.result, tuple(warnings))
                 case RuntimeTemplate():
                     return Evaluation(RuntimeTemplate(raw=structure.raw), tuple(warnings))

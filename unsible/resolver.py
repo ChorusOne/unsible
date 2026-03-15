@@ -153,7 +153,16 @@ def _resolve_template(
         ]
 
     content = resolved.read_text()
-    template_content = AnalyzedValue.from_string(content, is_expression=False)
+    try:
+        template_content = AnalyzedValue.from_string(content, is_expression=False)
+    except Exception as e:
+        return task_def, [
+            Diagnostic.from_task_def(
+                f"Failed to parse template '{resolved}': {e}",
+                builtin_rules.TEMPLATE_SYNTAX_ERROR,
+                task_def,
+            )
+        ]
     return (
         replace(
             task_def,
