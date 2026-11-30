@@ -22,6 +22,8 @@ class RawTask:
     role: str | None = None
 
 
+# Task directives from Ansible's playbook keyword reference:
+# https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html#task
 NON_MODULE_KEYS = {
     "args",
     "changed_when",
@@ -54,6 +56,20 @@ NON_MODULE_KEYS = {
     "become_user",
     "vars",
     "when",
+    "any_errors_fatal",
+    "become_exe",
+    "become_flags",
+    "become_method",
+    "collections",
+    "connection",
+    "debugger",
+    "delegate_facts",
+    "ignore_unreachable",
+    "module_defaults",
+    "port",
+    "remote_user",
+    "throttle",
+    "timeout",
 }
 
 
