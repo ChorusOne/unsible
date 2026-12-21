@@ -44,6 +44,24 @@ def extractor():
     return PartialEvaluator(env, evaluate_branches=True)
 
 
+def test_extract_vars_with_changed_test():
+    assert extract_vars("binary is changed or config is changed", is_expression=True) == {"binary", "config"}
+
+
+@pytest.mark.parametrize("name", ["changed", "change"])
+def test_changed_result(name):
+    env = Environment()
+    register_ansible_filters(env)
+
+    evaluate = env.compile_expression(f"result is {name}")
+
+    assert evaluate(result={"changed": True}) is True
+    assert evaluate(result={"changed": False}) is False
+    assert evaluate(result={}) is False
+    assert evaluate(result={"results": [{"changed": False}, {"changed": True}]}) is True
+    assert evaluate(result={"changed": False, "results": [{"changed": True}]}) is False
+
+
 def test_extract_vars_with_custom_filter():
     template = "{{ group_names | intersect(allowed_groups) }}"
     vars = extract_vars(template)
