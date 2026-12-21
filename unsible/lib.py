@@ -298,6 +298,18 @@ def _version_test(value: str, version: str, operator: str = "==", version_type: 
         raise ValueError(f"Unknown version_type: {version_type!r}")
 
 
+def _changed_test(value: Any) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+
+    if "changed" in value:
+        return bool(value["changed"])
+
+    items = value.get("results")
+
+    return isinstance(items, list) and any(isinstance(item, Mapping) and item.get("changed") for item in items)
+
+
 def make_eager(filter_func):
     @functools.wraps(filter_func)
     def wrapper(*args, **kwargs):
@@ -422,6 +434,8 @@ def register_ansible_filters(env: Environment):
     env.tests["undefined"] = lambda value: isinstance(value, AnsibleUndefined)
     env.tests["contains"] = lambda value, item: item in value
     env.tests["version"] = _version_test
+    env.tests["changed"] = _changed_test
+    env.tests["change"] = _changed_test
     env.tests["succeeded"] = lambda value: isinstance(value, dict) and not value.get("failed", False)
     env.tests["success"] = env.tests["succeeded"]
     env.tests["failed"] = lambda value: isinstance(value, dict) and value.get("failed", False)
